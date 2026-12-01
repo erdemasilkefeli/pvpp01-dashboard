@@ -206,6 +206,10 @@
   @keyframes spin { to { transform:rotate(360deg); } }
   .error-msg { color:var(--danger); text-align:center; padding:16px; font-size:12px; }
 
+  /* ── Table tabs ── */
+  .tab-row { margin-bottom: 6px; }
+  .tab-btn.active { border-color: var(--accent); color: var(--text); background: rgba(88,166,255,.12); }
+
   /* ── Excel export ── */
   .btn.xls { border-color: #3fb950; color: #3fb950; }
   .btn.xls:hover { background: rgba(63,185,80,.1); }
@@ -291,14 +295,14 @@
 <!-- ═══ HEADER ══════════════════════════════════════════════════════════ -->
 <header>
   <div>
-    <h1>⚡ <span>Mezobereny PVPP</span> — HUPX Forecast Dashboard</h1>
+    <h1>⚡ <span>Mezobereny + Mezotur PV</span> — HUPX Forecast Dashboard</h1>
     <div id="status-bar">Initialising…</div>
   </div>
   <div class="hdr-btns">
     <div id="clock">--:--:--</div>
     <button class="btn aiolos" onclick="openAiolosModal()">📥 Aiolos Input</button>
     <button class="btn dam"   onclick="openDamModal()">📋 DA Nomination</button>
-    <button class="btn xls" id="btn-xls" onclick="exportExcel()" title="Tüm modellerin 15-dk üretim tahminini .xlsx olarak indir">⬇ Excel</button>
+    <button class="btn xls" id="btn-xls" onclick="exportExcel()" title="Download all 15-min tables (Mezobereny, Mezotur, Total) as .xlsx">⬇ Excel</button>
     <button class="btn" onclick="loadAll()">↻ Refresh All</button>
   </div>
 </header>
@@ -360,7 +364,33 @@
 
 <!-- ═══ MAIN ══════════════════════════════════════════════════════════════ -->
 
-<!-- 1. NWP Power Forecast — Mezobereny ──────────────────────────────── -->
+<!-- 1. Total (portfolio) ────────────────────────────────────────────── -->
+<!-- The quarter-by-quarter SUM of the two plants: what the portfolio
+     delivers in each 15-minute settlement period. A single line on purpose —
+     this is an aggregation, not a second uncertainty statement. The combined
+     band exists in the JSON and is deliberately not drawn here. -->
+<div class="panel">
+  <div class="panel-title">
+    Total — Mezobereny + Mezotur
+    <span class="badge">quarter-hourly portfolio sum · 99.6 MW AC</span>
+    <span class="badge" id="tot-today-badge"></span>
+    <span class="badge" id="tot-tmrw-badge"></span>
+    <span class="badge" id="tot-warn-badge"></span>
+  </div>
+  <div class="legend">
+    <button class="leg-btn" id="vis-tot-ecmwf"    onclick="toggleVisFc('tot','ecmwf')">   <span class="leg-dot" style="background:var(--ecmwf)"></span>ECMWF total</button>
+    <button class="leg-btn" id="vis-tot-icon"     onclick="toggleVisFc('tot','icon')">    <span class="leg-dot" style="background:var(--icon)"></span>ICON-EU total</button>
+    <button class="leg-btn" id="vis-tot-arpege"   onclick="toggleVisFc('tot','arpege')">  <span class="leg-dot" style="background:var(--arpege)"></span>ARPEGE total</button>
+    <button class="leg-btn" id="vis-tot-aladin"   onclick="toggleVisFc('tot','aladin')">  <span class="leg-dot" style="background:var(--aladin)"></span>CHMI ALADIN total</button>
+    <button class="leg-btn" id="vis-tot-ensemble" onclick="toggleVisFc('tot','ensemble')"><span class="leg-dot" style="background:var(--ensemble)"></span>Ensemble total</button>
+  </div>
+  <div class="chart-wrap tall">
+    <div class="loading" id="loading-tot"><div class="spinner"></div> Waiting for forecast_data.js…</div>
+    <canvas id="chart-tot" style="display:none"></canvas>
+  </div>
+</div>
+
+<!-- 2. Mezobereny ───────────────────────────────────────────────────── -->
 <div class="panel">
   <div class="panel-title">
     Mezobereny — NWP Power Forecast
@@ -375,7 +405,7 @@
     <button class="leg-btn" id="vis-power-arpege"   onclick="toggleVis('power','arpege')">  <span class="leg-dot" style="background:var(--arpege)"></span>ARPEGE 11 km</button>
     <button class="leg-btn" id="vis-power-aladin"   onclick="toggleVis('power','aladin')">  <span class="leg-dot" style="background:var(--aladin)"></span>CHMI ALADIN 2.3 km</button>
 
-    <button class="leg-btn" id="vis-power-ensemble" onclick="toggleVis('power','ensemble')"><span class="leg-dot" style="background:var(--ensemble)"></span>Ensemble (50/35/15%)</button>
+    <button class="leg-btn" id="vis-power-ensemble" onclick="toggleVis('power','ensemble')"><span class="leg-dot" style="background:var(--ensemble)"></span>Ensemble (ALADIN 40% · others 20%)</button>
     <button class="leg-btn" id="vis-power-aiolos"   onclick="toggleVis('power','aiolos')">  <span class="leg-dot" style="background:var(--aiolos)"></span>Aiolos</button>
     <button class="leg-btn" id="vis-power-dam"      onclick="toggleVis('power','dam')">     <span class="leg-dot" style="background:var(--dam)"></span>DA Nomination</button>
   </div>
@@ -385,11 +415,11 @@
   </div>
 </div>
 
-<!-- 1b. Mezotur ─────────────────────────────────────────────────────── -->
+<!-- 3. Mezotur ─────────────────────────────────────────────────────── -->
 <div class="panel">
   <div class="panel-title">
     Mezotur — NWP Power Forecast
-    <span class="badge">66.3 MWp DC / 49.8 MW AC · tek eksenli tracker</span>
+    <span class="badge">66.3 MWp DC / 49.8 MW AC · single-axis tracker</span>
     <span class="badge" id="mt-prov-badge"></span>
     <span class="badge">Today + Tomorrow</span>
   </div>
@@ -401,90 +431,73 @@
     <button class="leg-btn" id="vis-mt-ensemble" onclick="toggleVisFc('mt','ensemble')"><span class="leg-dot" style="background:var(--ensemble)"></span>Ensemble + P10–P90</button>
   </div>
   <div class="chart-wrap tall">
-    <div class="loading" id="loading-mt"><div class="spinner"></div> forecast_data.js bekleniyor…</div>
+    <div class="loading" id="loading-mt"><div class="spinner"></div> Waiting for forecast_data.js…</div>
     <canvas id="chart-mt" style="display:none"></canvas>
   </div>
 </div>
 
-<!-- 1c. Toplam ──────────────────────────────────────────────────────── -->
-<!-- The quarter-by-quarter SUM of the two plants: what the portfolio
-     delivers in each 15-minute settlement period. A single line on purpose —
-     this is an aggregation, not a second uncertainty statement. The combined
-     band exists in the JSON and is deliberately not drawn here. -->
-<div class="panel">
-  <div class="panel-title">
-    Toplam — Mezobereny + Mezotur
-    <span class="badge">çeyreklik toplam üretim · 99.6 MW AC</span>
-    <span class="badge" id="tot-today-badge"></span>
-    <span class="badge" id="tot-tmrw-badge"></span>
-    <span class="badge" id="tot-warn-badge"></span>
-  </div>
-  <div class="legend">
-    <button class="leg-btn" id="vis-tot-ecmwf"    onclick="toggleVisFc('tot','ecmwf')">   <span class="leg-dot" style="background:var(--ecmwf)"></span>ECMWF toplam</button>
-    <button class="leg-btn" id="vis-tot-icon"     onclick="toggleVisFc('tot','icon')">    <span class="leg-dot" style="background:var(--icon)"></span>ICON-EU toplam</button>
-    <button class="leg-btn" id="vis-tot-arpege"   onclick="toggleVisFc('tot','arpege')">  <span class="leg-dot" style="background:var(--arpege)"></span>ARPEGE toplam</button>
-    <button class="leg-btn" id="vis-tot-aladin"   onclick="toggleVisFc('tot','aladin')">  <span class="leg-dot" style="background:var(--aladin)"></span>CHMI ALADIN toplam</button>
-    <button class="leg-btn" id="vis-tot-ensemble" onclick="toggleVisFc('tot','ensemble')"><span class="leg-dot" style="background:var(--ensemble)"></span>Ensemble toplam</button>
-  </div>
-  <div class="chart-wrap tall">
-    <div class="loading" id="loading-tot"><div class="spinner"></div> forecast_data.js bekleniyor…</div>
-    <canvas id="chart-tot" style="display:none"></canvas>
-  </div>
-</div>
-
-<!-- 2. GHI Comparison + Meteo ──────────────────────────────────────── -->
+<!-- 4. GHI comparison, both plants ─────────────────────────────────── -->
 <div class="two-col">
   <div class="panel">
     <div class="panel-title">
-      GHI Model Comparison
+      Mezobereny — GHI Model Comparison
       <span class="badge">W/m²</span>
       <span class="badge aiolos" id="aiolos-badge-ghi">Aiolos: no data</span>
     </div>
     <div class="legend">
-      <button class="leg-btn" id="vis-ghi-ecmwf"  onclick="toggleVis('ghi','ecmwf')"> <span class="leg-dot" style="background:var(--ecmwf)"></span>ECMWF</button>
-      <button class="leg-btn" id="vis-ghi-icon"   onclick="toggleVis('ghi','icon')">  <span class="leg-dot" style="background:var(--icon)"></span>ICON-EU</button>
+      <button class="leg-btn" id="vis-ghi-ecmwf" onclick="toggleVis('ghi','ecmwf')"><span class="leg-dot" style="background:var(--ecmwf)"></span>ECMWF</button>
+      <button class="leg-btn" id="vis-ghi-icon" onclick="toggleVis('ghi','icon')"><span class="leg-dot" style="background:var(--icon)"></span>ICON-EU</button>
       <button class="leg-btn" id="vis-ghi-arpege" onclick="toggleVis('ghi','arpege')"><span class="leg-dot" style="background:var(--arpege)"></span>ARPEGE</button>
       <button class="leg-btn" id="vis-ghi-aladin" onclick="toggleVis('ghi','aladin')"><span class="leg-dot" style="background:var(--aladin)"></span>CHMI ALADIN</button>
-
       <button class="leg-btn" id="vis-ghi-aiolos" onclick="toggleVis('ghi','aiolos')"><span class="leg-dot" style="background:var(--aiolos)"></span>Aiolos</button>
     </div>
     <div class="chart-wrap"><canvas id="chart-ghi"></canvas></div>
   </div>
   <div class="panel">
-    <div class="panel-title">Temperature &amp; Wind <span class="badge">ECMWF IFS HRES 9 km</span></div>
-    <div class="chart-wrap"><canvas id="chart-meteo"></canvas></div>
+    <div class="panel-title">
+      Mezotur — GHI Model Comparison
+      <span class="badge">W/m²</span>
+      <span class="badge" id="ghimt-badge"></span>
+    </div>
+    <div class="legend">
+      <button class="leg-btn" id="vis-ghimt-ecmwf" onclick="toggleVis('ghimt','ecmwf')"><span class="leg-dot" style="background:var(--ecmwf)"></span>ECMWF</button>
+      <button class="leg-btn" id="vis-ghimt-icon" onclick="toggleVis('ghimt','icon')"><span class="leg-dot" style="background:var(--icon)"></span>ICON-EU</button>
+      <button class="leg-btn" id="vis-ghimt-arpege" onclick="toggleVis('ghimt','arpege')"><span class="leg-dot" style="background:var(--arpege)"></span>ARPEGE</button>
+      <button class="leg-btn" id="vis-ghimt-aladin" onclick="toggleVis('ghimt','aladin')"><span class="leg-dot" style="background:var(--aladin)"></span>CHMI ALADIN</button>
+    </div>
+    <div class="chart-wrap"><canvas id="chart-ghimt"></canvas></div>
   </div>
 </div>
 
-<!-- 4. HUPX 15-min Table ────────────────────────────────────────────── -->
+<!-- 5. Temperature & wind, both plants ──────────────────────────────── -->
+<div class="two-col">
+  <div class="panel">
+    <div class="panel-title">Mezobereny — Temperature &amp; Wind <span class="badge">ECMWF IFS HRES 9 km</span></div>
+    <div class="chart-wrap"><canvas id="chart-meteo"></canvas></div>
+  </div>
+  <div class="panel">
+    <div class="panel-title">Mezotur — Temperature &amp; Wind <span class="badge">ECMWF IFS HRES 9 km</span></div>
+    <div class="chart-wrap"><canvas id="chart-meteomt"></canvas></div>
+  </div>
+</div>
+
+<!-- 6. 15-min tables: Mezobereny / Mezotur / Total ─────────────────── -->
 <div class="panel">
   <div class="panel-title">
     HUPX 15-min Generation Schedule
-    <span class="badge">Ensemble + Aiolos + DA Nomination</span>
+    <span class="badge" id="tbl-badge">Ensemble + Aiolos + DA Nomination</span>
   </div>
-  <div class="coord-tag">
-    📍 &nbsp;<strong>Lat 46.89° N &nbsp;·&nbsp; Lon 21.09° E</strong>
-    &nbsp;·&nbsp; Mezobereny, Hungary
-    &nbsp;·&nbsp; Tilt <strong>20°</strong> &nbsp;·&nbsp; Azimuth <strong>180° S</strong>
-    &nbsp;·&nbsp; DC <strong>64.225 MWp</strong> &nbsp;·&nbsp; AC <strong>49.8 MW</strong>
+  <div class="legend tab-row">
+    <button class="leg-btn tab-btn active" id="tab-mb"  onclick="setTableTab('mb')">Mezobereny</button>
+    <button class="leg-btn tab-btn"        id="tab-mt"  onclick="setTableTab('mt')">Mezotur</button>
+    <button class="leg-btn tab-btn"        id="tab-tot" onclick="setTableTab('tot')">Total (Mezobereny + Mezotur)</button>
   </div>
+  <div class="coord-tag" id="tbl-coord"></div>
   <div class="tbl-wrap">
     <table id="hupx-table">
-      <thead>
-        <tr>
-          <th style="text-align:left">Interval (Budapest)</th>
-          <th>ECMWF HRES<br/><span style="font-weight:400;font-size:10px">9 km (MW)</span></th>
-          <th>ICON-EU<br/><span style="font-weight:400;font-size:10px">6.5 km (MW)</span></th>
-          <th>ARPEGE<br/><span style="font-weight:400;font-size:10px">11 km (MW)</span></th>
-          <th style="color:var(--aladin)">CHMI ALADIN<br/><span style="font-weight:400;font-size:10px;color:var(--sub)">2.3 km (MW)</span></th>
-          <th>Ensemble<br/><span style="font-weight:400;font-size:10px">weighted (MW)</span></th>
-          <th style="color:var(--aiolos)">Aiolos<br/><span style="font-weight:400;font-size:10px;color:var(--sub)">(MW)</span></th>
-          <th style="color:var(--dam)">DA Nom<br/><span style="font-weight:400;font-size:10px;color:var(--sub)">(MW)</span></th>
-          <th style="min-width:100px">Best Estimate<br/><span style="font-weight:400;font-size:10px">Power bar (MW)</span></th>
-        </tr>
-      </thead>
+      <thead id="hupx-thead"></thead>
       <tbody id="hupx-tbody">
-        <tr><td colspan="8" class="loading"><div class="spinner"></div>&nbsp;Loading…</td></tr>
+        <tr><td colspan="9" class="loading"><div class="spinner"></div>&nbsp;Loading…</td></tr>
       </tbody>
     </table>
   </div>
@@ -493,8 +506,9 @@
 
 
 <footer>
-  Mezobereny PVPP &nbsp;·&nbsp; 64.225 MWp / 49.8 MW AC &nbsp;·&nbsp;
+  Mezobereny PV &nbsp;·&nbsp; 64.225 MWp / 49.8 MW AC, fixed tilt &nbsp;·&nbsp;
   102 760 × DMEGC DM625G12RT-B66HSW &nbsp;·&nbsp; 166 × Huawei SUN2000-330KTL-H1<br/>
+  Mezotur PV &nbsp;·&nbsp; 66.307 MWp / 49.8 MW AC, single-axis tracker with backtracking<br/>
   NWP: <a href="https://open-meteo.com" target="_blank">Open-Meteo</a>
   (ECMWF IFS HRES 9 km · ICON-EU 6.5 km · ARPEGE Europe 11 km) &nbsp;|&nbsp;
   NWP refresh: 60 min &nbsp;|&nbsp;
@@ -523,6 +537,11 @@ const PLANT = {
   tilt: 20,            // sent to Open-Meteo for global_tilted_irradiance
   azimuth: 0,          // Open-Meteo convention (0 = south), API request only
 };
+// Mezotur — WEATHER ONLY, for the GHI and temperature/wind panels. Its power,
+// like Mezobereny's, comes from forecast_data.js. No tilt/azimuth: the plant
+// is a single-axis tracker, so a fixed-plane GTI would be meaningless.
+const SITE_MT = { name: "Mezotur", lat: 46.9764, lon: 20.6479, tz: "Europe/Budapest", ac_mw: 49.8 };
+
 const MODELS = {
   ecmwf:  { key: "ecmwf_ifs",                     label: "ECMWF IFS HRES 9km", color: "#2196F3" },
   icon:   { key: "icon_eu",                        label: "ICON-EU 6.5km",      color: "#4CAF50" },
@@ -581,7 +600,9 @@ const NWP_INTERVAL_MS = 60 * 60 * 1000;   // 60 min
 // ═══════════════════════════════════════════════════════════════
 // State
 // ═══════════════════════════════════════════════════════════════
-let modelData  = {};    // NWP processed records per alias
+let modelData  = {};    // NWP processed records per alias (Mezobereny)
+let modelDataMT = {};   // same, Mezotur — weather only
+let mtWxLastMs = 0;
 let aiolosData = [];    // {dt, ghi, p_ac}
 let damData    = [];    // {dt, mw}   — DA Market nominations (MW)
 
@@ -592,6 +613,7 @@ let nwpTimerId, countdownId;
 const VIS = {
   power: { ecmwf:true, icon:true, arpege:true, aladin:true, ensemble:true, aiolos:true, dam:true },
   ghi:   { ecmwf:true, icon:true, arpege:true, aladin:true, aiolos:true },
+  ghimt: { ecmwf:true, icon:true, arpege:true, aladin:true },
 };
 
 // Visibility for the panels fed from forecast_data.js. Kept separate from
@@ -623,16 +645,19 @@ function toggleVis(chartId, key) {
 // ═══════════════════════════════════════════════════════════════
 // Open-Meteo fetch + process
 // ═══════════════════════════════════════════════════════════════
-async function fetchNWP(modelKey) {
+async function fetchNWP(modelKey, site) {
+  site = site || PLANT;
   const url = new URL(OPEN_METEO);
-  url.searchParams.set("latitude",       PLANT.lat);
-  url.searchParams.set("longitude",      PLANT.lon);
+  url.searchParams.set("latitude",       site.lat);
+  url.searchParams.set("longitude",      site.lon);
   url.searchParams.set("hourly",         VARS);
   url.searchParams.set("models",         modelKey);
   url.searchParams.set("forecast_days",  2);
   url.searchParams.set("timezone",       PLANT.tz);
-  url.searchParams.set("tilt",           PLANT.tilt);
-  url.searchParams.set("azimuth",        PLANT.azimuth);
+  if (site.tilt != null) {
+    url.searchParams.set("tilt",         site.tilt);
+    url.searchParams.set("azimuth",      site.azimuth);
+  }
   // UNIXTIME, NOT iso8601 — a DST correctness fix.
   // With timezone=Europe/Budapest, Open-Meteo renders every ISO label using a
   // SINGLE fixed UTC offset: the one in effect on the first day of the range.
@@ -1216,7 +1241,7 @@ function drawPowerChart() {
   var band = computeBand(); var bandLo = band.lo, bandHi = band.hi;
   datasets.push(ds('P90', bandHi, 'rgba(224,64,251,0.00)',
     {width:0, hidden:!v.ensemble, pointRadius:0}));
-  var dsLo = ds('Belirsizlik (P10–P90)', bandLo, 'rgba(224,64,251,0.00)',
+  var dsLo = ds('Uncertainty (P10–P90)', bandLo, 'rgba(224,64,251,0.00)',
     {width:0, hidden:!v.ensemble, pointRadius:0});
   dsLo.fill = '-1';
   dsLo.backgroundColor = 'rgba(224,64,251,0.13)';
@@ -1304,10 +1329,10 @@ function toggleVisFc(panel, key) {
 function sourceNote(site) {
   var src = site && site.source;
   if (!src || src.indexOf('DOES NOT MATCH') < 0) return null;
-  return { text: 'canli fetch — DB ile AYNI DEGIL',
-           tip: src + '\n\nBu santral henuz veritabaninda yok, bu yuzden '
-              + 'dashboard onu canli cekiyor. Pozisyon kapatirken bu sayiyi '
-              + 'kullanmayin.' };
+  return { text: 'live fetch — NOT the same as the DB',
+           tip: src + '\n\nThis plant is not in the database yet, so the '
+              + 'dashboard fetches it live. Do not use this number to close '
+              + 'a position.' };
 }
 
 var FC_NO_POWER = false;
@@ -1321,18 +1346,18 @@ function fcAgeBadge() {
   // applyForecastPower() has run, so whatever is written here wins.
   if (FC_NO_POWER) {
     b.textContent = '⚠ ' + fcMissingReason('Mezobereny',
-      'forecast_data.js yok — uretim cizgileri gosterilemiyor');
+      'forecast_data.js missing — no power lines can be drawn');
     b.style.color = '#ff5252';
-    b.title = 'applyForecastPower(): Mezobereny forecast_data.js icinde '
-            + 'bulunamadi. Bu panelde gorunen her sey hava verisi; '
-            + 'uretim tahmini YOK.';
+    b.title = 'applyForecastPower(): Mezobereny was not found in '
+            + 'forecast_data.js. Everything on this panel is weather; '
+            + 'there is NO production forecast.';
     return;
   }
-  if (!d || !d.generated_utc) { b.textContent = 'forecast: YOK'; return; }
+  if (!d || !d.generated_utc) { b.textContent = 'forecast: MISSING'; return; }
   var ageH = (Date.now() - Date.parse(d.generated_utc)) / 3600000;
   b.textContent = 'forecast: ' + (ageH < 1
-    ? Math.round(ageH * 60) + ' dk önce'
-    : ageH.toFixed(1) + ' saat önce');
+    ? Math.round(ageH * 60) + ' min ago'
+    : ageH.toFixed(1) + ' h ago');
   b.style.color = ageH > 12 ? '#ff5252' : (ageH > 6 ? '#fdd835' : '');
   b.title = 'make_forecast_json.py: ' + d.generated_utc;
 }
@@ -1340,7 +1365,7 @@ function fcAgeBadge() {
 function drawMezotur() {
   var s = fcSite('Mezotur');
   if (!s) { fcFail('chart-mt', 'loading-mt', fcMissingReason('Mezotur',
-    'forecast_data.js okunamadi — make_forecast_json.py calistirin')); return; }
+    'forecast_data.js not available — run make_forecast_json.py')); return; }
   document.getElementById('loading-mt').style.display = 'none';
   document.getElementById('chart-mt').style.display = 'block';
 
@@ -1364,7 +1389,7 @@ function drawMezotur() {
   // Band first so the ensemble line draws on top of it.
   datasets.push(ds('P90', s.slots.map(function(x){ return x.p90; }),
     'rgba(224,64,251,0.00)', {width:0, hidden:!v.ensemble, pointRadius:0}));
-  var lo = ds('Belirsizlik (P10–P90)', s.slots.map(function(x){ return x.p10; }),
+  var lo = ds('Uncertainty (P10–P90)', s.slots.map(function(x){ return x.p10; }),
     'rgba(224,64,251,0.00)', {width:0, hidden:!v.ensemble, pointRadius:0});
   lo.fill = '-1'; lo.backgroundColor = 'rgba(224,64,251,0.13)';
   datasets.push(lo);
@@ -1383,13 +1408,13 @@ function drawMezotur() {
     var prov = (fcData().warnings || []).filter(function(w){
       return w.indexOf('Mezotur') === 0 && w.indexOf('PROVISIONAL') > -1; });
     if (prov.length) {
-      notes.push('planlama icin — nominasyon icin degil');
+      notes.push('for planning — not for nomination');
       tips.push(prov.join('\n'));
     }
     if (missing.length) {
-      notes.push('model cizgileri yok (' + missing.join(', ') + ')');
-      tips.push('forecast_data.js bu seriler eklenmeden once uretilmis — '
-                + 'make_forecast_json.py yeniden calistirin');
+      notes.push('no model lines (' + missing.join(', ') + ')');
+      tips.push('forecast_data.js was produced before these series existed — '
+                + 're-run make_forecast_json.py');
     }
     var sn = sourceNote(s);
     if (sn) { notes.push(sn.text); tips.push(sn.tip); }
@@ -1404,88 +1429,52 @@ function drawMezotur() {
 // is an addition, not a forecast of its own.
 function drawTotal() {
   var d = fcData();
-  if (!d || !d.combined) { fcFail('chart-tot', 'loading-tot',
-    'forecast_data.js okunamadi — make_forecast_json.py calistirin'); return; }
+  var R = fcRows('tot');
+  if (!d || !d.combined || !R) { fcFail('chart-tot', 'loading-tot',
+    'forecast_data.js not available — run make_forecast_json.py'); return; }
   document.getElementById('loading-tot').style.display = 'none';
   document.getElementById('chart-tot').style.display = 'block';
 
   var c = d.combined;
   var v = VIS_FC.tot;
-  var labels = c.slots.map(function(x){ return fmtDT(new Date(x.t)); });
-  var a = fcSite('Mezobereny'), b = fcSite('Mezotur');
-
-  // PER-MODEL PORTFOLIO TOTALS: for each NWP model, the two plants' output
-  // for that model, added. So "ECMWF toplam" is what the portfolio delivers
-  // in this quarter if ECMWF is right — the same question the per-plant
-  // panels ask, asked of both sites at once.
-  //
-  // A slot is null unless BOTH plants have that model. Adding one plant's
-  // number alone would draw a line that looks like a portfolio total and is
-  // half of one; ALADIN in particular has a shorter horizon than the others.
-  var idx = function(site){
-    var m = {}; if (site) site.slots.forEach(function(x, i){ m[x.t] = i; }); return m; };
-  var ia = idx(a), ib = idx(b);
+  var labels = R.rows.map(function(r){ return fmtDT(r.dt); });
+  // PER-MODEL PORTFOLIO TOTALS from fcRows('tot'): the same numbers the
+  // Total table and the Excel export use. A quarter is blank unless BOTH
+  // plants have that model there.
   var cols = { ecmwf:'#2196F3', icon:'#4CAF50', arpege:'#FF9800', aladin:'#00BCD4' };
-  var datasets = [], missing = [], partial = 0;
-  ['ecmwf','icon','arpege','aladin'].forEach(function(k){
-    var sa = a && a.models && a.models[k], sb = b && b.models && b.models[k];
-    if (!sa || !sb) { missing.push(k); return; }
-    var series = c.slots.map(function(x){
-      var va = sa[ia[x.t]], vb = sb[ib[x.t]];
-      if (va == null || vb == null) { partial++; return null; }
-      return +(va + vb).toFixed(2);
-    });
-    datasets.push(ds(k.toUpperCase() + ' toplam', series, cols[k], {hidden:!v[k]}));
+  var datasets = [];
+  MODEL_KEYS.forEach(function(k){
+    if (R.missing.indexOf(k) >= 0) return;
+    datasets.push(ds(MODEL_LABEL[k] + ' total', R.rows.map(function(r){ return r.models[k]; }),
+                     cols[k], {hidden:!v[k]}));
   });
-  datasets.push(ds('TOPLAM (ensemble)', c.slots.map(function(x){ return x.p; }),
+  datasets.push(ds('TOTAL (ensemble)', R.rows.map(function(r){ return r.ens; }),
     '#e040fb', {width:3, hidden:!v.ensemble}));
-
-  // The ensemble total sits ABOVE every model total, which looks wrong and
-  // is not: Mezobereny's ensemble carries its +4.1 % nomination bias
-  // correction while the model lines are the models' raw output. Draw the
-  // uncorrected total too, off by default, so the size of that step can be
-  // seen rather than guessed at. Only possible when the file carries p_raw.
-  var hasRaw = a && a.slots.length && a.slots[0].p_raw !== undefined;
-  if (hasRaw) {
-    var rawSum = c.slots.map(function(x){
-      var ra = a.slots[ia[x.t]], rb = b && b.slots[ib[x.t]];
-      if (!ra || !rb) return null;
-      var va = (ra.p_raw == null ? ra.p : ra.p_raw);
-      var vb = (rb.p_raw == null ? rb.p : rb.p_raw);
-      return +(va + vb).toFixed(2);
-    });
-    datasets.push(ds('TOPLAM (bias oncesi)', rawSum, '#e040fb',
-      {width:1.2, dash:[5,4], hidden:true}));
-  }
+  // The ensemble total can sit ABOVE every model total: Mezobereny's ensemble
+  // carries its nomination bias correction while the model lines are raw.
+  // The uncorrected total is drawn too, off by default, so the step is visible.
+  datasets.push(ds('TOTAL (before bias)', R.rows.map(function(r){ return r.raw; }), '#e040fb',
+    {width:1.2, dash:[5,4], hidden:true}));
   makeChart('tot', datasets, labels, {min:0, max:c.ac_capacity_mw + 2,
     title:{display:true, text:'AC Power (MW)', color:'#8b949e', font:{size:10}}});
 
-  // Say when the per-model totals could not be built, rather than drawing a
-  // chart whose legend offers four lines and shows one.
   var wb = document.getElementById('tot-warn-badge');
   if (wb) {
-    var msg = [];
-    if (missing.length) {
-      msg.push('model toplamlari yok (' + missing.join(', ') + ')');
+    var msg = [], tips = [];
+    if (R.missing.length) {
+      msg.push('no model totals for ' + R.missing.join(', '));
+      tips.push('forecast_data.js was produced before per-model series existed — re-run make_forecast_json.py');
     }
-    if (partial) {
-      msg.push(partial + ' slotta tek santral verisi var, toplanmadi');
-    }
-    // A sum built from fewer sites than the portfolio has, or from two
-    // different issuances, is still a plottable number -- which is exactly
-    // why it has to be labelled. Nominating off either is the mistake this
-    // panel can cause.
-    if (c.partial) { msg.push(c.partial_note || 'PORTFOY TOPLAMI DEGIL'); }
-    if (c.mixed_source) { msg.push('KARISIK KAYNAK — pozisyon kapatmak icin kullanmayin'); }
+    if (R.partial) msg.push(R.partial + ' quarter(s) have only one plant for a model and are not summed');
+    // A sum built from fewer plants than the portfolio has, or from two
+    // different issuances, is still a plottable number — which is why it has
+    // to be labelled. Nominating off either is the mistake this panel can cause.
+    if (c.partial) { msg.push(c.partial_note || 'NOT A PORTFOLIO TOTAL'); tips.push(c.partial_note); }
+    if (c.mixed_source) { msg.push('MIXED SOURCE — do not use to close a position'); tips.push(c.source); }
     wb.textContent = msg.join(' · ');
-    wb.style.color = (c.partial || c.mixed_source) ? '#ff5252'
-                   : (msg.length ? '#fdd835' : '');
-    wb.title = [c.partial_note, c.mixed_source ? c.source : null]
-                 .filter(Boolean).join('\n\n');
-    wb.title = missing.length
-      ? 'forecast_data.js model serileri eklenmeden once uretilmis — '
-        + 'make_forecast_json.py yeniden calistirin'
-      : '';
+    wb.style.color = (c.partial || c.mixed_source) ? '#ff5252' : (msg.length ? '#fdd835' : '');
+    // Both tooltips survive now; the second assignment used to wipe the first.
+    wb.title = tips.filter(Boolean).join('\n\n');
   }
 
   // Day totals on the title bar, so the number people actually quote is not
@@ -1502,63 +1491,218 @@ function drawForecastPanels() {
   fcAgeBadge();
   try { drawMezotur(); } catch (e) {
     console.error('[forecast] Mezotur:', e);
-    fcFail('chart-mt', 'loading-mt', 'Mezotur grafigi cizilemedi: ' + e.message);
+    fcFail('chart-mt', 'loading-mt', 'Mezotur chart could not be drawn: ' + e.message);
   }
+  try { if (TABLE_TAB !== 'mb') fillTable(); } catch (e) { console.error('[forecast] table:', e); }
   try { drawTotal(); } catch (e) {
-    console.error('[forecast] Toplam:', e);
-    fcFail('chart-tot', 'loading-tot', 'Toplam grafigi cizilemedi: ' + e.message);
+    console.error('[forecast] Total:', e);
+    fcFail('chart-tot', 'loading-tot', 'Total chart could not be drawn: ' + e.message);
   }
 }
 
-// ── 2. GHI Model Comparison ──────────────────────────────────────────
-function drawGHI() {
-  if (!modelData.ecmwf) return;
-  var v = VIS.ghi;
-  var labels = modelData.ecmwf.map(function(r){ return fmtTime(r.dt); });
+// ── GHI Model Comparison (both plants) ──────────────────────────────
+// One builder for both panels so they cannot drift apart. Aiolos is a
+// Mezobereny-only input and is drawn on that panel only.
+function drawGHIPanel(src, chartKey, v, withAiolos) {
+  if (!src.ecmwf) return;
+  var labels = src.ecmwf.map(function(r){ return fmtDT(r.dt); });
+  var g = function(k){
+    return src[k] ? src[k].map(function(r){ return isFinite(r.ghi) ? +r.ghi.toFixed(0) : null; }) : [];
+  };
   var datasets = [
-    ds('ECMWF',   modelData.ecmwf.map(function(r){  return +r.ghi.toFixed(0); }), '#2196F3', {hidden:!v.ecmwf}),
-    ds('ICON-EU', modelData.icon.map(function(r){   return +r.ghi.toFixed(0); }), '#4CAF50', {hidden:!v.icon}),
-    ds('ARPEGE',  modelData.arpege.map(function(r){ return +r.ghi.toFixed(0); }), '#FF9800', {hidden:!v.arpege}),
+    ds('ECMWF',   g('ecmwf'),  '#2196F3', {hidden:!v.ecmwf}),
+    ds('ICON-EU', g('icon'),   '#4CAF50', {hidden:!v.icon}),
+    ds('ARPEGE',  g('arpege'), '#FF9800', {hidden:!v.arpege}),
   ];
-  if (modelData.aladin && modelData.aladin.length) {
-    datasets.push(ds('CHMI ALADIN', modelData.aladin.map(function(r){
-      return isFinite(r.ghi) ? +r.ghi.toFixed(0) : null; }), '#00BCD4', {hidden:!v.aladin}));
-  }
-  // ── Aiolos ──
-  if (aiolosData.length > 0) {
+  if (src.aladin && src.aladin.length) datasets.push(ds('CHMI ALADIN', g('aladin'), '#00BCD4', {hidden:!v.aladin}));
+  if (withAiolos && aiolosData.length > 0) {
     var aMap = new Map(aiolosData.map(function(r){ return [r.dt.getTime(), r.ghi]; }));
-    datasets.push(ds('Aiolos', modelData.ecmwf.map(function(r){
+    datasets.push(ds('Aiolos', src.ecmwf.map(function(r){
       var val = aMap.get(r.dt.getTime()); return val !== undefined ? +val.toFixed(0) : null;
     }), '#f06292', {width:2, dash:[6,3], hidden:!v.aiolos}));
   }
-  makeChart('ghi', datasets, labels, {min:0, title:{display:true,text:'GHI (W/m2)',color:'#8b949e',font:{size:10}}});
+  makeChart(chartKey, datasets, labels, {min:0, title:{display:true,text:'GHI (W/m²)',color:'#8b949e',font:{size:10}}});
 }
+function drawGHI()   { drawGHIPanel(modelData,   'ghi',   VIS.ghi,   true);  }
+function drawGHIMT() { drawGHIPanel(modelDataMT, 'ghimt', VIS.ghimt, false); }
 
-// ── 3b. Temperature & Wind ────────────────────────────────────────────
-function drawMeteo() {
-  if (!modelData.ecmwf) return;   // kaynak: ECMWF IFS HRES
-  var labels = modelData.ecmwf.map(function(r){ return fmtTime(r.dt); });
-  destroyChart('meteo');
-  charts['meteo'] = new Chart(document.getElementById('chart-meteo'), {
+// ── Temperature & Wind (both plants) — source ECMWF IFS HRES ─────────
+function drawMeteoPanel(src, canvasKey) {
+  if (!src.ecmwf) return;
+  var labels = src.ecmwf.map(function(r){ return fmtDT(r.dt); });
+  destroyChart(canvasKey);
+  charts[canvasKey] = new Chart(document.getElementById('chart-' + canvasKey), {
     type: 'line',
     data: { labels: labels, datasets: [
-      {label:'Temp (C)', data:modelData.ecmwf.map(function(r){ return +r.t_amb.toFixed(1); }),
+      {label:'Temperature (°C)', data:src.ecmwf.map(function(r){ return +r.t_amb.toFixed(1); }),
        borderColor:'#ff7043', backgroundColor:'#ff704318', borderWidth:1.5,
        pointRadius:0, fill:true, tension:0.4, yAxisID:'y'},
-      {label:'Wind (m/s)', data:modelData.ecmwf.map(function(r){ return +r.wind.toFixed(1); }),
+      {label:'Wind (m/s)', data:src.ecmwf.map(function(r){ return +r.wind.toFixed(1); }),
        borderColor:'#42a5f5', borderWidth:1.5, pointRadius:0, fill:false, tension:0.3, yAxisID:'y2'},
     ]},
     options: { ...BASE, scales: {
       x: BASE.scales.x,
-      y:  {position:'left',  ticks:{color:'#8b949e',font:{size:10}}, title:{display:true,text:'C', color:'#ff7043',font:{size:10}}},
+      y:  {position:'left',  ticks:{color:'#8b949e',font:{size:10}}, title:{display:true,text:'°C', color:'#ff7043',font:{size:10}}},
       y2: {position:'right', ticks:{color:'#8b949e',font:{size:10}}, title:{display:true,text:'m/s',color:'#42a5f5',font:{size:10}}, grid:{drawOnChartArea:false}},
     }}
   });
 }
+function drawMeteo()   { drawMeteoPanel(modelData,   'meteo');   }
+function drawMeteoMT() { drawMeteoPanel(modelDataMT, 'meteomt'); }
 
-// ── 3. HUPX Table ────────────────────────────────────────────────────
+// Mezotur weather, fetched on its own. Kept apart from refreshNWP() on
+// purpose: a Mezotur fetch failure must not blank the Mezobereny panels, and
+// vice versa.
+async function refreshWeatherMT() {
+  var keys = Object.keys(MODELS);
+  var settled = await Promise.allSettled(keys.map(function(k){ return fetchNWP(MODELS[k].key, SITE_MT); }));
+  var ok = [], staged = {};
+  settled.forEach(function(r, i){
+    if (r.status === 'fulfilled') {
+      try { staged[keys[i]] = processModel(r.value); ok.push(keys[i]); }
+      catch (e) { staged[keys[i]] = null; console.warn('[NWP Mezotur] ' + keys[i] + ' could not be processed:', e); }
+    } else { staged[keys[i]] = null; console.warn('[NWP Mezotur] ' + keys[i] + ' fetch failed:', r.reason); }
+  });
+  var badge = document.getElementById('ghimt-badge');
+  if (!ok.length) {
+    if (badge) { badge.textContent = '⚠ weather fetch failed'; badge.style.color = '#ff5252'; }
+    return;
+  }
+  keys.forEach(function(k){ modelDataMT[k] = staged[k]; });
+  mtWxLastMs = Date.now();
+  if (badge) {
+    var miss = keys.filter(function(k){ return !staged[k]; });
+    badge.textContent = miss.length ? ('missing: ' + miss.join(', ')) : '';
+    badge.style.color = miss.length ? '#fdd835' : '';
+  }
+  try { drawGHIMT(); drawMeteoMT(); } catch (e) { console.error('[NWP Mezotur] draw:', e); }
+}
+
+// ── 6. 15-min tables: Mezobereny / Mezotur / Total ───────────────────
+var TABLE_TAB = 'mb';
+var MODEL_KEYS = ['ecmwf','icon','arpege','aladin'];
+var MODEL_LABEL = { ecmwf:'ECMWF HRES', icon:'ICON-EU', arpege:'ARPEGE', aladin:'CHMI ALADIN' };
+function _th(label, sub, style) {
+  return '<th' + (style ? ' style="' + style + '"' : '') + '>' + label +
+         (sub ? '<br/><span style="font-weight:400;font-size:10px">' + sub + '</span>' : '') + '</th>';
+}
+var TABLE_HEAD = {
+  mb: '<tr><th style="text-align:left">Interval (Budapest)</th>' +
+      _th('ECMWF HRES','9 km (MW)') + _th('ICON-EU','6.5 km (MW)') + _th('ARPEGE','11 km (MW)') +
+      _th('CHMI ALADIN','2.3 km (MW)','color:var(--aladin)') + _th('Ensemble','weighted, bias-corrected (MW)') +
+      _th('Aiolos','(MW)','color:var(--aiolos)') + _th('DA Nom','(MW)','color:var(--dam)') +
+      _th('Best Estimate','Power bar (MW)','min-width:100px') + '</tr>',
+  mt: '<tr><th style="text-align:left">Interval (Budapest)</th>' +
+      _th('ECMWF HRES','9 km (MW)') + _th('ICON-EU','6.5 km (MW)') + _th('ARPEGE','11 km (MW)') +
+      _th('CHMI ALADIN','2.3 km (MW)','color:var(--aladin)') + _th('Ensemble','weighted (MW)') +
+      _th('P10','(MW)') + _th('P90','(MW)') + _th('Ensemble','Power bar (MW)','min-width:100px') + '</tr>',
+  tot: '<tr><th style="text-align:left">Interval (Budapest)</th>' +
+      _th('ECMWF HRES','MB + MT (MW)') + _th('ICON-EU','MB + MT (MW)') + _th('ARPEGE','MB + MT (MW)') +
+      _th('CHMI ALADIN','MB + MT (MW)','color:var(--aladin)') + _th('Ensemble','MB + MT (MW)') +
+      _th('Ensemble before bias','MB + MT (MW)') + _th('Ensemble','Power bar (MW)','min-width:100px') + '</tr>',
+};
+var TABLE_META = {
+  mb:  { badge: 'Ensemble + Aiolos + DA Nomination',
+         coord: '📍 &nbsp;<strong>Lat 46.89° N &nbsp;·&nbsp; Lon 21.09° E</strong> &nbsp;·&nbsp; Mezobereny, Hungary' +
+                ' &nbsp;·&nbsp; Fixed tilt <strong>20°</strong> &nbsp;·&nbsp; Effective azimuth <strong>185°</strong>' +
+                ' &nbsp;·&nbsp; DC <strong>64.225 MWp</strong> &nbsp;·&nbsp; AC <strong>49.8 MW</strong>' },
+  mt:  { badge: 'Ensemble + P10–P90',
+         coord: '📍 &nbsp;<strong>Lat 46.98° N &nbsp;·&nbsp; Lon 20.65° E</strong> &nbsp;·&nbsp; Mezotur, Hungary' +
+                ' &nbsp;·&nbsp; Single-axis tracker, axis <strong>173.5°</strong>, ±60°, backtracking' +
+                ' &nbsp;·&nbsp; DC <strong>66.307 MWp</strong> &nbsp;·&nbsp; AC <strong>49.8 MW</strong>' },
+  tot: { badge: 'Per-model portfolio sums',
+         coord: 'Σ &nbsp;Quarter-by-quarter sum of both plants &nbsp;·&nbsp; AC <strong>99.6 MW</strong>' +
+                ' &nbsp;·&nbsp; a model column is blank wherever either plant lacks that model' },
+};
+
+function barColor(v, cap) {
+  if (v == null || !isFinite(v)) return '#6e7681';
+  var f = v / cap;
+  return f > 0.70 ? '#3fb950' : f > 0.30 ? '#f0b429' : '#6e7681';
+}
+
+function setTableTab(tab) {
+  TABLE_TAB = tab;
+  ['mb','mt','tot'].forEach(function(k){
+    var b = document.getElementById('tab-' + k); if (b) b.classList.toggle('active', k === tab); });
+  document.getElementById('tbl-badge').textContent = TABLE_META[tab].badge;
+  document.getElementById('tbl-coord').innerHTML = TABLE_META[tab].coord;
+  fillTable();
+}
+
 function fillTable() {
+  if (TABLE_TAB === 'mb') return fillTableMB();
+  return fillTableFC(TABLE_TAB);
+}
+
+// Rows for the two forecast_data.js-fed tables, one structure for both so the
+// screen table, the Total chart and the Excel export are built from the same
+// numbers. For 'tot' a model's sum is NULL unless BOTH plants have that
+// model in that quarter — half a portfolio must never look like a whole one.
+function fcRows(kind) {
+  var d = fcData();
+  if (!d) return null;
+  if (kind === 'mt') {
+    var s = fcSite('Mezotur'); if (!s) return null;
+    return { cap: s.ac_capacity_mw || 49.8, rows: s.slots.map(function(x, i){
+      var m = {}; MODEL_KEYS.forEach(function(k){ m[k] = (s.models && s.models[k]) ? s.models[k][i] : null; });
+      return { dt: new Date(x.t), models: m, ens: x.p, p10: x.p10, p90: x.p90,
+               raw: (x.p_raw == null ? x.p : x.p_raw) };
+    }) };
+  }
+  if (kind === 'tot') {
+    if (!d.combined) return null;
+    var a = fcSite('Mezobereny'), b = fcSite('Mezotur');
+    var idx = function(site){ var m = {}; if (site) site.slots.forEach(function(x, i){ m[x.t] = i; }); return m; };
+    var ia = idx(a), ib = idx(b), missing = [], partial = 0;
+    MODEL_KEYS.forEach(function(k){
+      if (!(a && a.models && a.models[k]) || !(b && b.models && b.models[k])) missing.push(k); });
+    var rows = d.combined.slots.map(function(x){
+      var m = {};
+      MODEL_KEYS.forEach(function(k){
+        if (missing.indexOf(k) >= 0) { m[k] = null; return; }
+        var va = a.models[k][ia[x.t]], vb = b.models[k][ib[x.t]];
+        if (va == null || vb == null) { partial++; m[k] = null; return; }
+        m[k] = +(va + vb).toFixed(2);
+      });
+      var ra = a && a.slots[ia[x.t]], rb = b && b.slots[ib[x.t]], raw = null;
+      if (ra && rb) raw = +((ra.p_raw == null ? ra.p : ra.p_raw) + (rb.p_raw == null ? rb.p : rb.p_raw)).toFixed(2);
+      return { dt: new Date(x.t), models: m, ens: x.p, p10: x.p10, p90: x.p90, raw: raw };
+    });
+    return { cap: d.combined.ac_capacity_mw || 99.6, rows: rows, missing: missing, partial: partial };
+  }
+  return null;
+}
+
+function fillTableFC(kind) {
   var tbody = document.getElementById('hupx-tbody');
+  document.getElementById('hupx-thead').innerHTML = TABLE_HEAD[kind];
+  var R = fcRows(kind);
+  if (!R) {
+    tbody.innerHTML = '<tr><td colspan="9" class="loading">⚠ ' +
+      fcMissingReason(kind === 'mt' ? 'Mezotur' : 'Mezobereny',
+                      'forecast_data.js not available — run make_forecast_json.py') + '</td></tr>';
+    return;
+  }
+  var out = R.rows.map(function(r){
+    var cells = MODEL_KEYS.map(function(k){
+      return '<td' + (k === 'aladin' ? ' style="color:var(--aladin)"' : '') + '>' + mwTxt(r.models[k]) + '</td>'; }).join('');
+    var extra = kind === 'mt'
+      ? '<td>' + mwTxt(r.p10) + '</td><td>' + mwTxt(r.p90) + '</td>'
+      : '<td>' + mwTxt(r.raw) + '</td>';
+    var has = r.ens != null && isFinite(r.ens);
+    var pct = has ? Math.min(r.ens / R.cap * 100, 100) : 0;
+    return '<tr><td>' + fmtDT(r.dt) + '</td>' + cells + '<td>' + mwTxt(r.ens) + '</td>' + extra +
+      '<td class="bar-cell"><div class="bar-bg"></div><div class="bar-fill" style="width:' + pct +
+      '%;background:' + barColor(r.ens, R.cap) + '"></div><span class="bar-text">&nbsp;' +
+      (has ? r.ens.toFixed(1) : '\u2014') + '</span></td></tr>';
+  });
+  tbody.innerHTML = out.join('');
+}
+
+function fillTableMB() {
+  var tbody = document.getElementById('hupx-tbody');
+  document.getElementById('hupx-thead').innerHTML = TABLE_HEAD.mb;
   var ens = modelData.ensemble;
   if (!ens) return;
   var aioMap   = new Map(aiolosData.map(function(r){ return [r.dt.getTime(), r]; }));
@@ -1580,7 +1724,7 @@ function fillTable() {
     var hasPAC = bestPAC != null && isFinite(bestPAC);
     var pct    = hasPAC ? Math.min(bestPAC / PLANT.ac_mw * 100, 100) : 0;
     var barCol = !hasPAC ? '#6e7681'
-               : bestPAC > 35 ? '#3fb950' : bestPAC > 15 ? '#f0b429' : '#6e7681';
+               : barColor(bestPAC, PLANT.ac_mw);
     var aioCell = aioPAC !== null
       ? '<td class="aiolos-val">'+aioPAC.toFixed(2)+'</td>'
       : '<td style="color:var(--sub)">&#8212;</td>';
@@ -1637,12 +1781,13 @@ function updateKPIs() {
 
 // ── Redraw all (no API call) ──────────────────────────────────────────
 function redrawAll() {
-  drawPowerChart(); drawGHI(); drawMeteo(); fillTable(); updateKPIs();
+  drawPowerChart(); drawGHI(); drawMeteo(); drawGHIMT(); drawMeteoMT(); fillTable(); updateKPIs();
 }
 
 // ── NWP refresh (every 60 min) ────────────────────────────────────────
 async function refreshNWP() {
   setDot('nwp','loading');
+  refreshWeatherMT();     // independent; draws its own panels when done
   document.getElementById('nwp-last').textContent = 'fetching...';
   try {
     var keys = Object.keys(MODELS);
@@ -1661,15 +1806,15 @@ async function refreshNWP() {
     settled.forEach(function(r, i){
       if (r.status === 'fulfilled') {
         try { staged[keys[i]] = processModel(r.value); ok.push(keys[i]); }
-        catch(e) { console.warn('[NWP] ' + keys[i] + ' islenemedi:', e); staged[keys[i]] = null; }
+        catch(e) { console.warn('[NWP] ' + keys[i] + ' could not be processed:', e); staged[keys[i]] = null; }
       } else {
-        console.warn('[NWP] ' + keys[i] + ' alinamadi:', r.reason);
+        console.warn('[NWP] ' + keys[i] + ' fetch failed:', r.reason);
         staged[keys[i]] = null;
       }
     });
     // Nothing usable: leave the previous snapshot completely untouched, so what
     // is on screen stays internally consistent and simply goes stale.
-    if (!ok.length) throw new Error('hicbir NWP modeli alinamadi');
+    if (!ok.length) throw new Error('no NWP model could be fetched');
     keys.forEach(function(k){ modelData[k] = staged[k]; });
 
     // Power comes from Python. Do this BEFORE the ensemble is built, so the
@@ -1712,7 +1857,7 @@ async function refreshNWP() {
       'NWP updated '+ts+' - ' + ok.map(function(k){
         return MODELS[k].label.split(' ')[0] + ' ' + modelData[k].length + ' slot';
       }).join(', ') + (ok.length < Object.keys(MODELS).length
-        ? '  (' + (Object.keys(MODELS).length - ok.length) + ' model alinamadi)' : '');
+        ? '  (' + (Object.keys(MODELS).length - ok.length) + ' model(s) failed)' : '');
     setDot('nwp','ok');
     redrawAll();         // NWP ile hemen çiz
   } catch(err) {
@@ -1766,8 +1911,8 @@ function loadXlsxLib() {
   return new Promise(function(resolve, reject) {
     var s = document.createElement('script');
     s.src = XLSX_SRC;
-    s.onload  = function(){ window.XLSX ? resolve(window.XLSX) : reject(new Error('XLSX yuklenemedi')); };
-    s.onerror = function(){ reject(new Error('SheetJS indirilemedi (' + XLSX_SRC + ')')); };
+    s.onload  = function(){ window.XLSX ? resolve(window.XLSX) : reject(new Error('XLSX failed to load')); };
+    s.onerror = function(){ reject(new Error('Could not download SheetJS (' + XLSX_SRC + ')')); };
     document.head.appendChild(s);
   });
 }
@@ -1795,133 +1940,185 @@ function colLetter(n) {  // 0 → A
   return s;
 }
 
+// One 15-min sheet: dates formatted, power columns 0.00, filter on the header.
+function xlsSheet15(X, head, aoa, nPowerCols) {
+  var ws = X.utils.aoa_to_sheet(aoa);
+  var nRows = aoa.length;
+  for (var ri = 2; ri <= nRows; ri++) {
+    if (ws['A' + ri]) ws['A' + ri].z = 'yyyy-mm-dd hh:mm';
+    if (ws['B' + ri]) ws['B' + ri].z = 'yyyy-mm-dd';
+  }
+  for (var ci = 2; ci < 2 + nPowerCols; ci++)
+    for (var rj = 2; rj <= nRows; rj++) { var c = ws[colLetter(ci) + rj]; if (c && c.t === 'n') c.z = '0.00'; }
+  ws['!cols'] = head.map(function(h, i){ return { wch: i === 0 ? 18 : i === 1 ? 11 : Math.max(10, Math.min(h.length + 2, 24)) }; });
+  ws['!autofilter'] = { ref: 'A1:' + colLetter(head.length - 1) + nRows };
+  return ws;
+}
+
+// Daily energy and peak per column, as LIVE formulas on the 15-min sheet, so
+// editing a value there updates the summary. P10/P90 are not energies and are
+// left out.
+function xlsDaily(X, sheet15, head, aoa, powerCols) {
+  var nRows = aoa.length, days = [], seen = {};
+  for (var di = 1; di < nRows; di++) { var dv = aoa[di][1]; if (!seen[dv]) { seen[dv] = 1; days.push(dv); } }
+  var sh = "'" + sheet15 + "'";
+  var rngDay = sh + '!$B$2:$B$' + nRows;
+  var cols = powerCols.filter(function(ci){ return !/P10|P90/.test(head[ci]); });
+  var sumHead = ['Day'];
+  cols.forEach(function(ci){ sumHead.push(head[ci].replace(' (MW)', ' — energy (MWh)')); });
+  cols.forEach(function(ci){ sumHead.push(head[ci].replace(' (MW)', ' — peak (MW)')); });
+  var ws = X.utils.aoa_to_sheet([sumHead]);
+  days.forEach(function(dv, k){
+    var r = k + 2;
+    ws['A' + r] = { t: 'n', v: dv, z: 'yyyy-mm-dd' };
+    cols.forEach(function(ci, j){
+      var col = colLetter(ci), rng = sh + '!$' + col + '$2:$' + col + '$' + nRows;
+      ws[colLetter(1 + j) + r] = { t: 'n', f: 'SUMIFS(' + rng + ',' + rngDay + ',$A' + r + ')*0.25', z: '0.0' };
+      ws[colLetter(1 + cols.length + j) + r] = { t: 'n', f: '_xlfn.MAXIFS(' + rng + ',' + rngDay + ',$A' + r + ')', z: '0.00' };
+    });
+  });
+  ws['!ref'] = 'A1:' + colLetter(sumHead.length - 1) + (days.length + 1);
+  ws['!cols'] = sumHead.map(function(h, i){ return { wch: i === 0 ? 12 : Math.max(12, Math.min(h.length + 2, 34)) }; });
+  return ws;
+}
+
+function _n(v, dec) { return (v == null || !isFinite(v)) ? null : +(+v).toFixed(dec); }
+
 async function exportExcel() {
   var btn = document.getElementById('btn-xls');
-  if (!modelData.ensemble || !modelData.ensemble.length) {
-    alert('Henuz NWP verisi yok — once verinin yuklenmesini bekleyin.'); return;
+  var haveMB = modelData.ensemble && modelData.ensemble.length &&
+               ['ecmwf','icon','arpege','aladin'].some(function(k){ return modelData[k] && modelData[k].length; });
+  var rMT = fcRows('mt'), rTOT = fcRows('tot');
+  if (!haveMB && !rMT && !rTOT) {
+    alert('No forecast data yet — wait for the page to finish loading.'); return;
   }
-  // Checking only the ensemble is not enough. Export the member columns only
-  // if the members are actually there, and say how old the data is: a file
-  // that looks authoritative but carries a stale ensemble and blank model
-  // columns is worse than no file.
-  var _have = ['ecmwf','icon','arpege','aladin'].filter(function(k){
-    return modelData[k] && modelData[k].length; });
-  var _ageMin = nwpLastMs ? Math.round((Date.now() - nwpLastMs) / 60000) : null;
-  if (!_have.length) {
-    alert('Son NWP yenilemesi basarisiz oldu: ensemble eski, model verisi yok.\n'
-        + 'Yenile tusuna basip tekrar deneyin.');
-    return;
-  }
-  if (_ageMin === null || _ageMin > 75) {
-    if (!confirm('NWP verisi ' + (_ageMin === null ? 'bilinmeyen surede' : _ageMin + ' dakika')
-               + ' once guncellendi (yenileme araligi 60 dk).\n'
-               + 'Eski veriyle Excel olusturulsun mu?')) return;
-  }
-  if (_have.length < 4) {
-    console.warn('[XLS] sadece su modeller mevcut: ' + _have.join(', '));
+  if (!haveMB) {
+    if (!confirm('The live NWP refresh for Mezobereny failed, so its table cannot be exported.\n'
+               + 'Export the Mezotur and Total tables only?')) return;
+  } else {
+    var ageMin = nwpLastMs ? Math.round((Date.now() - nwpLastMs) / 60000) : null;
+    if (ageMin === null || ageMin > 75) {
+      if (!confirm('NWP data was last refreshed ' + (ageMin === null ? 'at an unknown time' : ageMin + ' minutes ago')
+                 + ' (refresh interval 60 min).\nCreate the Excel file with this data anyway?')) return;
+    }
   }
   var oldTxt = btn.textContent; btn.disabled = true; btn.textContent = '⏳ Excel…';
   try {
     var X = await loadXlsxLib();
-    var ens = modelData.ensemble;
-    var band = computeBand();
-    var aioMap = new Map(aiolosData.map(function(r){ return [r.dt.getTime(), r]; }));
-    var damMap = new Map(damData.map(function(r){ return [r.dt.getTime(), r]; }));
-    var mk = ['ecmwf','icon','arpege','aladin'];
-    var mLbl = { ecmwf:'ECMWF HRES', icon:'ICON-EU', arpege:'ARPEGE', aladin:'CHMI ALADIN' };
-    function val(k, i, f) {
-      var row = modelData[k] && modelData[k][i];
-      if (!row || !isFinite(row[f])) return null;
-      // ALADIN ufkun otesinde GHI=0 donebilir → veri yok say
-      if (k === 'aladin' && row.ghi === 0 && ens[i].ghi > 5) return null;
-      return +row[f].toFixed(f === 'ghi' ? 0 : 3);
-    }
-
-    // ── Sayfa 1: 15-dk tahmin ─────────────────────────────────
-    var head = ['Slot baslangici (Budapest)', 'Gun'];
-    mk.forEach(function(k){ head.push(mLbl[k] + ' (MW)'); });
-    head.push('Ensemble (MW)', 'P10 (MW)', 'P90 (MW)', 'Ensemble fizik-duzeltmesiz (MW)',
-              'Aiolos (MW)', 'DA Nom (MW)');
-    mk.forEach(function(k){ head.push(mLbl[k] + ' GHI (W/m2)'); });
-    head.push('Ensemble GHI (W/m2)', 'ECMWF Sicaklik (C)', 'ECMWF Ruzgar (m/s)');
-    var aoa = [head];
-    ens.forEach(function(r, i){
-      var ts = r.dt.getTime(), aio = aioMap.get(ts), dam = damMap.get(ts), ec = modelData.ecmwf && modelData.ecmwf[i];
-      var row = [excelSerial(r.dt), excelDay(r.dt)];
-      mk.forEach(function(k){ row.push(val(k, i, 'p_ac')); });
-      row.push(mw(r.p_ac, 3), band.lo[i], band.hi[i],
-               mw(r.p_raw, 3),
-               aio ? +aio.p_ac.toFixed(3) : null, dam ? +dam.mw.toFixed(3) : null);
-      mk.forEach(function(k){ row.push(val(k, i, 'ghi')); });
-      row.push(+r.ghi.toFixed(0),
-               ec && isFinite(ec.t_amb) ? +ec.t_amb.toFixed(1) : null,
-               ec && isFinite(ec.wind)  ? +ec.wind.toFixed(1)  : null);
-      aoa.push(row);
-    });
-    var ws = X.utils.aoa_to_sheet(aoa);
-    var nRows = aoa.length;
-    for (var ri = 2; ri <= nRows; ri++) {
-      ws['A' + ri].z = 'yyyy-mm-dd hh:mm';
-      ws['B' + ri].z = 'yyyy-mm-dd';
-    }
-    var powerCols = [];                          // C..K: guc sutunlari
-    for (var ci = 2; ci < 2 + mk.length + 6; ci++) {
-      powerCols.push(ci);
-      for (var rj = 2; rj <= nRows; rj++) { var c = ws[colLetter(ci) + rj]; if (c && c.t === 'n') c.z = '0.00'; }
-    }
-    ws['!cols'] = head.map(function(h, i){ return { wch: i === 0 ? 18 : i === 1 ? 11 : Math.max(10, Math.min(h.length + 2, 22)) }; });
-    ws['!autofilter'] = { ref: 'A1:' + colLetter(head.length - 1) + nRows };
-
-    // ── Sayfa 2: Gunluk enerji — CANLI formuller ──────────────
-    // 15-dk sayfasinda deger degistirilirse ozet kendiliginden guncellenir.
-    var days = []; var seen = {};
-    for (var di = 1; di < aoa.length; di++) { var dv = aoa[di][1]; if (!seen[dv]) { seen[dv] = 1; days.push(dv); } }
-    var sh = "'15dk_Tahmin'";
-    var rngDay = sh + '!$B$2:$B$' + nRows;
-    var sumHead = ['Gun'];
-    var energyCols = powerCols.filter(function(ci){ var h = head[ci]; return h.indexOf('P10') < 0 && h.indexOf('P90') < 0; });
-    energyCols.forEach(function(ci){ sumHead.push(head[ci].replace(' (MW)', ' MWh')); });
-    energyCols.forEach(function(ci){ sumHead.push(head[ci].replace(' (MW)', ' tepe MW')); });
-    var ws2 = X.utils.aoa_to_sheet([sumHead]);
-    days.forEach(function(dv, k){
-      var r = k + 2;
-      ws2['A' + r] = { t: 'n', v: dv, z: 'yyyy-mm-dd' };
-      energyCols.forEach(function(ci, j){
-        var col = colLetter(ci), rng = sh + '!$' + col + '$2:$' + col + '$' + nRows;
-        ws2[colLetter(1 + j) + r] = { t: 'n', f: 'SUMIFS(' + rng + ',' + rngDay + ',$A' + r + ')*0.25', z: '0.0' };
-        ws2[colLetter(1 + energyCols.length + j) + r] =
-          { t: 'n', f: '_xlfn.MAXIFS(' + rng + ',' + rngDay + ',$A' + r + ')', z: '0.00' };
-      });
-    });
-    ws2['!ref'] = 'A1:' + colLetter(sumHead.length - 1) + (days.length + 1);
-    ws2['!cols'] = sumHead.map(function(h, i){ return { wch: i === 0 ? 12 : Math.max(10, Math.min(h.length + 2, 26)) }; });
-
-    // ── Sayfa 3: Bilgi ─────────────────────────────────────────
-    var info = [
-      ['Mezobereny PVPP — NWP uretim tahmini'],
-      ['Olusturulma (Budapest)', new Date().toLocaleString('en-GB', { timeZone: 'Europe/Budapest' })],
-      ['NWP son guncelleme', nwpLastMs ? new Date(nwpLastMs).toLocaleString('en-GB', { timeZone: 'Europe/Budapest' }) : '—'],
-      ['Kaynak', 'Open-Meteo: ' + mk.map(function(k){ return MODELS[k].key; }).join(', ')],
-      ['Ensemble agirliklari', ENSEMBLE_MEMBERS.map(function(k){ return k + '=' + ENSEMBLE_WEIGHTS[k]; }).join(', ')],
-      ['Guc modeli', 'pvpp/ (Python) — forecast_data.js, uretim ' + (fcData() ? fcData().generated_utc : 'YOK')],
-      ['Bias duzeltmesi', 'pvpp/bias.py icinde, ensemble sutununa uygulanmis; ham deger p_raw sutununda'],
-      ['Zaman etiketi', 'Slot BASLANGICI, Europe/Budapest yerel saati, 15 dk'],
-      ['P10/P90', 'pvpp/plants.py icinde fit edilmis; bu sayfa hesaplamaz, okur'],
-    ];
-    var ws3 = X.utils.aoa_to_sheet(info);
-    ws3['!cols'] = [{ wch: 24 }, { wch: 90 }];
-
     var wb = X.utils.book_new();
-    X.utils.book_append_sheet(wb, ws,  '15dk_Tahmin');
-    X.utils.book_append_sheet(wb, ws2, 'Gunluk_Ozet');
-    X.utils.book_append_sheet(wb, ws3, 'Bilgi');
+    var mk = MODEL_KEYS;
+
+    // ── Mezobereny ─────────────────────────────────────────────
+    if (haveMB) {
+      var ens = modelData.ensemble, band = computeBand();
+      var aioMap = new Map(aiolosData.map(function(r){ return [r.dt.getTime(), r]; }));
+      var damMap = new Map(damData.map(function(r){ return [r.dt.getTime(), r]; }));
+      var val = function(k, i, f) {
+        var row = modelData[k] && modelData[k][i];
+        if (!row || !isFinite(row[f])) return null;
+        // ALADIN can return GHI=0 beyond its horizon -> treat as missing
+        if (k === 'aladin' && row.ghi === 0 && ens[i].ghi > 5) return null;
+        return +row[f].toFixed(f === 'ghi' ? 0 : 3);
+      };
+      var head = ['Slot start (Budapest)', 'Day'];
+      mk.forEach(function(k){ head.push(MODEL_LABEL[k] + ' (MW)'); });
+      head.push('Ensemble (MW)', 'P10 (MW)', 'P90 (MW)', 'Ensemble before bias (MW)', 'Aiolos (MW)', 'DA Nom (MW)');
+      var nPow = mk.length + 6;
+      mk.forEach(function(k){ head.push(MODEL_LABEL[k] + ' GHI (W/m2)'); });
+      head.push('Ensemble GHI (W/m2)', 'ECMWF temperature (C)', 'ECMWF wind (m/s)');
+      var aoa = [head];
+      ens.forEach(function(r, i){
+        var ts = r.dt.getTime(), aio = aioMap.get(ts), dam = damMap.get(ts), ec = modelData.ecmwf && modelData.ecmwf[i];
+        var row = [excelSerial(r.dt), excelDay(r.dt)];
+        mk.forEach(function(k){ row.push(val(k, i, 'p_ac')); });
+        row.push(mw(r.p_ac, 3), band.lo[i], band.hi[i], mw(r.p_raw, 3),
+                 aio ? +aio.p_ac.toFixed(3) : null, dam ? +dam.mw.toFixed(3) : null);
+        mk.forEach(function(k){ row.push(val(k, i, 'ghi')); });
+        row.push(_n(r.ghi, 0), ec ? _n(ec.t_amb, 1) : null, ec ? _n(ec.wind, 1) : null);
+        aoa.push(row);
+      });
+      var pc = []; for (var c1 = 2; c1 < 2 + nPow; c1++) pc.push(c1);
+      X.utils.book_append_sheet(wb, xlsSheet15(X, head, aoa, nPow), 'Mezobereny_15min');
+      X.utils.book_append_sheet(wb, xlsDaily(X, 'Mezobereny_15min', head, aoa, pc), 'Mezobereny_daily');
+    }
+
+    // ── Mezotur ────────────────────────────────────────────────
+    if (rMT) {
+      var wx = {};       // live Mezotur weather, matched on the slot timestamp
+      mk.forEach(function(k){ wx[k] = new Map((modelDataMT[k] || []).map(function(r){ return [r.dt.getTime(), r]; })); });
+      var headT = ['Slot start (Budapest)', 'Day'];
+      mk.forEach(function(k){ headT.push(MODEL_LABEL[k] + ' (MW)'); });
+      headT.push('Ensemble (MW)', 'P10 (MW)', 'P90 (MW)');
+      var nPowT = mk.length + 3;
+      mk.forEach(function(k){ headT.push(MODEL_LABEL[k] + ' GHI (W/m2)'); });
+      headT.push('ECMWF temperature (C)', 'ECMWF wind (m/s)');
+      var aoaT = [headT];
+      rMT.rows.forEach(function(r){
+        var t = r.dt.getTime(), row = [excelSerial(r.dt), excelDay(r.dt)];
+        mk.forEach(function(k){ row.push(_n(r.models[k], 3)); });
+        row.push(_n(r.ens, 3), _n(r.p10, 2), _n(r.p90, 2));
+        mk.forEach(function(k){ var w = wx[k].get(t); row.push(w ? _n(w.ghi, 0) : null); });
+        var we = wx.ecmwf.get(t);
+        row.push(we ? _n(we.t_amb, 1) : null, we ? _n(we.wind, 1) : null);
+        aoaT.push(row);
+      });
+      var pcT = []; for (var c2 = 2; c2 < 2 + nPowT; c2++) pcT.push(c2);
+      X.utils.book_append_sheet(wb, xlsSheet15(X, headT, aoaT, nPowT), 'Mezotur_15min');
+      X.utils.book_append_sheet(wb, xlsDaily(X, 'Mezotur_15min', headT, aoaT, pcT), 'Mezotur_daily');
+    }
+
+    // ── Total (Mezobereny + Mezotur) ───────────────────────────
+    if (rTOT) {
+      var headS = ['Slot start (Budapest)', 'Day'];
+      mk.forEach(function(k){ headS.push(MODEL_LABEL[k] + ' total (MW)'); });
+      headS.push('Ensemble total (MW)', 'Ensemble total before bias (MW)');
+      var hasBand = rTOT.rows.some(function(r){ return r.p10 != null; });
+      if (hasBand) headS.push('P10 total (MW)', 'P90 total (MW)');
+      var nPowS = headS.length - 2;
+      var aoaS = [headS];
+      rTOT.rows.forEach(function(r){
+        var row = [excelSerial(r.dt), excelDay(r.dt)];
+        mk.forEach(function(k){ row.push(_n(r.models[k], 3)); });
+        row.push(_n(r.ens, 3), _n(r.raw, 3));
+        if (hasBand) row.push(_n(r.p10, 2), _n(r.p90, 2));
+        aoaS.push(row);
+      });
+      var pcS = []; for (var c3 = 2; c3 < 2 + nPowS; c3++) pcS.push(c3);
+      X.utils.book_append_sheet(wb, xlsSheet15(X, headS, aoaS, nPowS), 'Total_15min');
+      X.utils.book_append_sheet(wb, xlsDaily(X, 'Total_15min', headS, aoaS, pcS), 'Total_daily');
+    }
+
+    // ── Info ───────────────────────────────────────────────────
+    var fd = fcData();
+    var info = [
+      ['Mezobereny + Mezotur PV — NWP production forecast'],
+      ['Created (Budapest)', new Date().toLocaleString('en-GB', { timeZone: 'Europe/Budapest' })],
+      ['NWP last refresh, Mezobereny', nwpLastMs ? new Date(nwpLastMs).toLocaleString('en-GB', { timeZone: 'Europe/Budapest' }) : '—'],
+      ['NWP last refresh, Mezotur weather', mtWxLastMs ? new Date(mtWxLastMs).toLocaleString('en-GB', { timeZone: 'Europe/Budapest' }) : '—'],
+      ['Power model', 'pvpp/ (Python) via forecast_data.js, generated ' + (fd ? fd.generated_utc + ' UTC' : 'MISSING')],
+      ['Weather source', 'Open-Meteo: ' + mk.map(function(k){ return MODELS[k].key; }).join(', ')],
+      ['Ensemble weights', ENSEMBLE_MEMBERS.map(function(k){ return k + '=' + ENSEMBLE_WEIGHTS[k]; }).join(', ')],
+      ['Bias correction', 'Mezobereny: applied to the ensemble (pvpp/bias.py); raw value in "Ensemble before bias". Mezotur: none (measured, not needed).'],
+      ['Total', 'Quarter-by-quarter sum of both plants. A model total is blank wherever either plant lacks that model.'],
+      ['Time label', 'Slot START, Europe/Budapest local time, 15 min'],
+      ['P10 / P90', 'Fitted in pvpp/plants.py; this page reads them, it does not compute them'],
+      ['Daily sheets', 'Live formulas on the 15-min sheets: energy = sum x 0.25 h'],
+    ];
+    if (fd && fd.warnings && fd.warnings.length) {
+      info.push([]); info.push(['Warnings from the forecast run']);
+      fd.warnings.forEach(function(w){ info.push(['', w]); });
+    }
+    var wsI = X.utils.aoa_to_sheet(info);
+    wsI['!cols'] = [{ wch: 30 }, { wch: 110 }];
+    X.utils.book_append_sheet(wb, wsI, 'Info');
+
     var p = budParts(new Date());
     var pad = function(n){ return (n < 10 ? '0' : '') + n; };
-    var fname = 'PVPP01_forecast_' + p.year + pad(p.month) + pad(p.day) + '_' + pad(p.hour) + pad(p.minute) + '.xlsx';
+    var fname = 'PV_forecast_MB_MT_' + p.year + pad(p.month) + pad(p.day) + '_' + pad(p.hour) + pad(p.minute) + '.xlsx';
     X.writeFile(wb, fname, { compression: true });
   } catch (e) {
     console.error(e);
-    alert('Excel olusturulamadi: ' + e.message);
+    alert('Could not create the Excel file: ' + e.message);
   } finally {
     btn.disabled = false; btn.textContent = oldTxt;
   }
@@ -1930,6 +2127,7 @@ async function exportExcel() {
 // Wire up REDRAW map (must be after function definitions)
 REDRAW.power = drawPowerChart;
 REDRAW.ghi   = drawGHI;
+REDRAW.ghimt = drawGHIMT;
 REDRAW.mt    = drawMezotur;
 REDRAW.tot   = drawTotal;
 
@@ -1951,6 +2149,7 @@ REDRAW.tot   = drawTotal;
   nwpTimerId = setInterval(refreshNWP, NWP_INTERVAL_MS);
 
   // Initial load
+  setTableTab('mb');
   loadAll();
 
 })();
