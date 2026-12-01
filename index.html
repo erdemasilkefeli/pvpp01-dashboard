@@ -125,6 +125,15 @@
   }
   .refresh-item { display: flex; align-items: center; gap: 6px; }
   .refresh-dot  { width: 7px; height: 7px; border-radius: 50%; background: var(--sub); }
+  .runs-bar { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:center; padding:6px 20px;
+              font-size:11.5px; color:var(--sub); border-bottom:1px solid var(--border); }
+  .runs-bar .runs-title { font-weight:600; color:var(--text); }
+  #runs-list { display:flex; flex-wrap:wrap; gap:4px 16px; }
+  .runs-bar .run { white-space:nowrap; }
+  .runs-bar .run b { color:var(--text); font-weight:600; }
+  .runs-bar .run.late { color:#d29922; }
+  .runs-bar .run.late b { color:#d29922; }
+  .runs-bar .run .sw { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:5px; vertical-align:middle; }
   .refresh-dot.active { background: var(--good); animation: pulse 2s infinite; }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
 
@@ -332,6 +341,13 @@
     <div class="refresh-dot" id="dot-dam" style="background:var(--dam);opacity:.4"></div>
     <span>DA Nom: <span id="dam-status">No nominations loaded</span></span>
   </div>
+</div>
+
+<!-- ═══ NWP MODEL RUNS (Open-Meteo metadata) ════════════════════════════ -->
+<div class="runs-bar" id="runs-bar">
+  <span class="runs-title">Open-Meteo latest update:</span>
+  <span id="runs-list">loading…</span>
+  <span id="runs-feed" style="margin-left:auto"></span>
 </div>
 
 <!-- ═══ KPI STRIP — Total / Mezobereny / Mezotur ═══════════════════════ -->
@@ -1825,10 +1841,102 @@ function checkFeedCoverage() {
          'Regenerate with run_dashboard_feed.bat, or check the PVPP-DashboardFeed scheduled task.');
   } else if (ageH > 3) {
     show('warn', 'Forecast feed is ' + ageH.toFixed(1) + ' h old (generated ' + genTxt +
-         '). It should refresh every hour — check the PVPP-DashboardFeed scheduled task.');
+         '). The page re-reads the feed every 15 min, so this means no newer file has been published — check the PVPP-DashboardFeed scheduled task (logs\\dashboard_feed.txt).');
   } else {
     el.style.display = 'none';
   }
+}
+
+// ── Feed reload ─────────────────────────────────────────────────────
+// forecast_data.js is loaded by a <script> tag ONCE, when the page opens.
+// The scheduled task republishes it every hour, but a tab left open all day
+// kept the copy it started with: on 2026-12-01 the published file was
+// 15:05 while an open tab still showed 08:05 and raised the "feed is old"
+// banner. So the page now re-reads the file itself, bypassing the browser
+// cache, and redraws when a newer one has been published.
+// Returns true if a NEWER feed was installed.
+async function reloadForecastFeed() {
+  try {
+    var r = await fetch('forecast_data.js?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return false;
+    var txt = await r.text();
+    var i = txt.indexOf('{'), j = txt.lastIndexOf('}');
+    if (i < 0 || j <= i) return false;
+    var fd = JSON.parse(txt.slice(i, j + 1));
+    if (!fd || !fd.sites || !fd.generated_utc) return false;
+    var cur = fcData();
+    if (cur && Date.parse(cur.generated_utc) >= Date.parse(fd.generated_utc)) return false;
+    window.FORECAST_DATA = fd;
+    console.info('[forecast] newer feed loaded: ' + fd.generated_utc);
+    return true;
+  } catch (e) {
+    // Opened from disk (file://) or offline: keep what we have; the age
+    // banner still reports it if it gets old.
+    return false;
+  }
+}
+
+// Every 15 min: pick up a newly published feed without waiting for the
+// hourly NWP refresh. A new feed triggers a full refresh so the power,
+// tables, KPIs and banner are rebuilt from it together.
+async function pollForecastFeed() {
+  if (await reloadForecastFeed()) refreshNWP();
+  else { checkFeedCoverage(); refreshModelRuns(); }
+}
+
+// ── NWP model runs ───────────────────────────────────────────────────
+// Open-Meteo publishes per-model metadata at /data/<model>/static/meta.json:
+//   last_run_initialisation_time  model run (e.g. 06 UTC)
+//   last_run_availability_time    when that run became available in the API
+//   update_interval_seconds       how often the model normally updates
+// "Updated" below is the availability time, in Budapest time. A model is
+// flagged LATE when its latest run started more than (update interval + 9 h)
+// ago: a run normally reaches the API 3-7 h after it starts, so this only
+// fires when at least one whole run has been skipped — e.g. ICON-EU
+// (3-hourly) still on yesterday's 12 UTC run, as seen on 2026-12-01.
+var MODEL_META_PATH = {
+  ecmwf:  'ecmwf_ifs',
+  icon:   'dwd_icon_eu',
+  arpege: 'meteofrance_arpege_europe',
+  aladin: 'chmi_aladin_central_europe_2km'
+};
+var RUN_LABEL = { ecmwf: 'ECMWF', icon: 'ICON-EU', arpege: 'ARPEGE', aladin: 'ALADIN' };
+
+function _budTime(sec, withDay) {
+  var d = new Date(sec * 1000);
+  var hm = d.toLocaleTimeString('en-GB', { timeZone: 'Europe/Budapest', hour: '2-digit', minute: '2-digit' });
+  if (!withDay) return hm;
+  return d.toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: '2-digit', month: 'short' }) + ' ' + hm;
+}
+
+async function refreshModelRuns() {
+  var el = document.getElementById('runs-list');
+  if (!el) return;
+  var keys = Object.keys(MODEL_META_PATH);
+  var res = await Promise.allSettled(keys.map(function(k){
+    return fetch('https://api.open-meteo.com/data/' + MODEL_META_PATH[k] + '/static/meta.json',
+                 { cache: 'no-store' }).then(function(r){ if (!r.ok) throw new Error(r.status); return r.json(); });
+  }));
+  var now = Date.now() / 1000, todayKey = budDayKey(new Date());
+  el.innerHTML = keys.map(function(k, i){
+    var col = (MODELS[k] && MODELS[k].color) || '#888';
+    var sw = '<span class="sw" style="background:' + col + '"></span>';
+    if (res[i].status !== 'fulfilled') return '<span class="run late">' + sw + '<b>' + RUN_LABEL[k] + '</b> unavailable</span>';
+    var m = res[i].value, init = m.last_run_initialisation_time, avail = m.last_run_availability_time;
+    var otherDay = budDayKey(new Date(avail * 1000)) !== todayKey;
+    var runH = new Date(init * 1000).toISOString().slice(11, 13);
+    var runDay = budDayKey(new Date(init * 1000)) !== todayKey
+      ? ' ' + new Date(init * 1000).toLocaleDateString('en-GB', { timeZone: 'UTC', day: '2-digit', month: 'short' }) : '';
+    var late = (now - init) > (m.update_interval_seconds || 21600) + 3 * 3600 + 6 * 3600;
+    return '<span class="run' + (late ? ' late' : '') + '" title="Run ' + runH + ' UTC' + runDay +
+           ', available ' + _budTime(avail, true) + ' (Budapest). Normal update interval ' +
+           Math.round((m.update_interval_seconds || 0) / 3600) + ' h.">' + sw + '<b>' + RUN_LABEL[k] + '</b> ' +
+           _budTime(avail, otherDay) + ' <span style="opacity:.75">(' + runH + 'z run' + runDay + ')</span>' +
+           (late ? ' ⚠ late' : '') + '</span>';
+  }).join('');
+  var f = fcData(), fe = document.getElementById('runs-feed');
+  if (fe) fe.textContent = f && f.generated_utc
+    ? 'Power feed generated ' + _budTime(Date.parse(f.generated_utc) / 1000, false) : '';
 }
 
 // ── Redraw all (no API call) ──────────────────────────────────────────
@@ -1839,6 +1947,8 @@ function redrawAll() {
 // ── NWP refresh (every 60 min) ────────────────────────────────────────
 async function refreshNWP() {
   setDot('nwp','loading');
+  await reloadForecastFeed();   // hourly refresh always uses the latest published feed
+  refreshModelRuns();           // model run times, independent of the NWP fetch
   refreshWeatherMT();     // independent; draws its own panels when done
   document.getElementById('nwp-last').textContent = 'fetching...';
   try {
@@ -2200,6 +2310,8 @@ REDRAW.tot   = drawTotal;
 
   // NWP auto-refresh every 60 min
   nwpTimerId = setInterval(refreshNWP, NWP_INTERVAL_MS);
+  // Re-read forecast_data.js every 15 min (it is republished hourly)
+  setInterval(pollForecastFeed, 15 * 60 * 1000);
 
   // Initial load
   setTableTab('mb');
