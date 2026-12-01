@@ -58,9 +58,20 @@
 
   /* ── KPI strip ── */
   .kpi-strip {
-    display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px;
+    display: grid; grid-template-columns: 3fr 4fr 3fr; gap: 1px;
     background: var(--border); border-bottom: 1px solid var(--border);
   }
+  .kpi-group { display: flex; flex-direction: column; background: var(--border); gap: 1px; }
+  .kpi-group-title {
+    background: var(--surface); padding: 6px 14px 0; font-size: 10px; font-weight: 700;
+    letter-spacing: .1em; text-transform: uppercase; color: var(--accent);
+  }
+  .kpi-grid { display: grid; gap: 1px; flex: 1; }
+  .kpi-grid.c3 { grid-template-columns: repeat(3, 1fr); }
+  .kpi-grid.c4 { grid-template-columns: repeat(4, 1fr); }
+  .feed-banner { padding: 8px 20px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); }
+  .feed-banner.bad  { background: #3d1418; color: #ff8a80; }
+  .feed-banner.warn { background: #3a3010; color: #fdd835; }
   .kpi { background: var(--surface); padding: 11px 14px; display: flex; flex-direction: column; gap: 3px; }
   .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--sub); }
   .kpi-value { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -323,44 +334,39 @@
   </div>
 </div>
 
-<!-- ═══ KPI STRIP ════════════════════════════════════════════════════════ -->
+<!-- ═══ KPI STRIP — Total / Mezobereny / Mezotur ═══════════════════════ -->
 <div class="kpi-strip">
-  <div class="kpi">
-    <span class="kpi-label">Today (Ensemble)</span>
-    <span class="kpi-value" id="kpi-today-mwh">—</span>
-    <span class="kpi-unit">MWh</span>
+  <div class="kpi-group">
+    <div class="kpi-group-title">Total · Mezobereny + Mezotur</div>
+    <div class="kpi-grid c3">
+      <div class="kpi"><span class="kpi-label">Today (Ensemble)</span><span class="kpi-value" id="kpi-tot-today">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Tomorrow (Ensemble)</span><span class="kpi-value" id="kpi-tot-tmrw">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Peak today</span><span class="kpi-value" id="kpi-tot-peak">—</span><span class="kpi-unit">MW</span></div>
+    </div>
   </div>
-  <div class="kpi">
-    <span class="kpi-label">Today (Aiolos)</span>
-    <span class="kpi-value" id="kpi-today-aiolos" style="color:var(--aiolos)">—</span>
-    <span class="kpi-unit">MWh</span>
+  <div class="kpi-group">
+    <div class="kpi-group-title">Mezobereny</div>
+    <div class="kpi-grid c4">
+      <div class="kpi"><span class="kpi-label">Today (Ensemble)</span><span class="kpi-value" id="kpi-today-mwh">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Today (Aiolos)</span><span class="kpi-value" id="kpi-today-aiolos" style="color:var(--aiolos)">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Today (DA Nom)</span><span class="kpi-value" id="kpi-today-dam" style="color:var(--dam)">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Peak today</span><span class="kpi-value" id="kpi-peak">—</span><span class="kpi-unit">MW</span></div>
+      <div class="kpi"><span class="kpi-label">Tomorrow (Ensemble)</span><span class="kpi-value" id="kpi-tomorrow-mwh">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Tomorrow (Aiolos)</span><span class="kpi-value" id="kpi-tomorrow-aiolos" style="color:var(--aiolos)">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Tomorrow (DA Nom)</span><span class="kpi-value" id="kpi-tomorrow-dam" style="color:var(--dam)">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"></div>
+    </div>
   </div>
-  <div class="kpi">
-    <span class="kpi-label">Today (DA Nom)</span>
-    <span class="kpi-value" id="kpi-today-dam" style="color:var(--dam)">—</span>
-    <span class="kpi-unit">MWh</span>
-  </div>
-  <div class="kpi">
-    <span class="kpi-label">Tomorrow (Ensemble)</span>
-    <span class="kpi-value" id="kpi-tomorrow-mwh">—</span>
-    <span class="kpi-unit">MWh</span>
-  </div>
-  <div class="kpi">
-    <span class="kpi-label">Tomorrow (Aiolos)</span>
-    <span class="kpi-value" id="kpi-tomorrow-aiolos" style="color:var(--aiolos)">—</span>
-    <span class="kpi-unit">MWh</span>
-  </div>
-  <div class="kpi">
-    <span class="kpi-label">Tomorrow (DA Nom)</span>
-    <span class="kpi-value" id="kpi-tomorrow-dam" style="color:var(--dam)">—</span>
-    <span class="kpi-unit">MWh</span>
-  </div>
-  <div class="kpi">
-    <span class="kpi-label">Peak Power (today)</span>
-    <span class="kpi-value" id="kpi-peak">—</span>
-    <span class="kpi-unit">MW (ensemble)</span>
+  <div class="kpi-group">
+    <div class="kpi-group-title">Mezotur</div>
+    <div class="kpi-grid c3">
+      <div class="kpi"><span class="kpi-label">Today (Ensemble)</span><span class="kpi-value" id="kpi-mt-today">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Tomorrow (Ensemble)</span><span class="kpi-value" id="kpi-mt-tmrw">—</span><span class="kpi-unit">MWh</span></div>
+      <div class="kpi"><span class="kpi-label">Peak today</span><span class="kpi-value" id="kpi-mt-peak">—</span><span class="kpi-unit">MW</span></div>
+    </div>
   </div>
 </div>
+<div id="feed-banner" class="feed-banner" style="display:none"></div>
 
 <!-- ═══ MAIN ══════════════════════════════════════════════════════════════ -->
 
@@ -1489,6 +1495,7 @@ function drawTotal() {
 
 function drawForecastPanels() {
   fcAgeBadge();
+  try { checkFeedCoverage(); updateKPIs(); } catch (e) { console.error('[forecast] kpi/banner:', e); }
   try { drawMezotur(); } catch (e) {
     console.error('[forecast] Mezotur:', e);
     fcFail('chart-mt', 'loading-mt', 'Mezotur chart could not be drawn: ' + e.message);
@@ -1507,7 +1514,7 @@ function drawGHIPanel(src, chartKey, v, withAiolos) {
   if (!src.ecmwf) return;
   var labels = src.ecmwf.map(function(r){ return fmtDT(r.dt); });
   var g = function(k){
-    return src[k] ? src[k].map(function(r){ return isFinite(r.ghi) ? +r.ghi.toFixed(0) : null; }) : [];
+    return src[k] ? src[k].map(function(r){ return (r.ghi != null && isFinite(r.ghi)) ? +r.ghi.toFixed(0) : null; }) : [];
   };
   var datasets = [
     ds('ECMWF',   g('ecmwf'),  '#2196F3', {hidden:!v.ecmwf}),
@@ -1747,41 +1754,86 @@ function fillTableMB() {
 }
 
 // ── KPIs ─────────────────────────────────────────────────────────────
-function updateKPIs() {
-  var ens = modelData.ensemble; if (!ens) return;
+// Days are Budapest calendar days, not the browser's. A day with no
+// forecast shows "—", never 0: before this, a stale feed made "Tomorrow"
+// read 0 MWh, which looks like a forecast of darkness rather than no forecast.
+function budDayKey(dt) { var p = budParts(dt); return p.year * 10000 + p.month * 100 + p.day; }
+function dayKeys() {
   var now = new Date();
-  var todayStr = now.toDateString(), tmrwStr = new Date(now.getTime()+86400000).toDateString();
-  var today = ens.filter(function(r){ return r.dt.toDateString()===todayStr; });
-  var tmrw  = ens.filter(function(r){ return r.dt.toDateString()===tmrwStr;  });
-  var mwh = function(arr){ return arr.reduce(function(s,r){ return s+(r.p_ac||0)*0.25; },0); };
-  var pk  = function(arr){ return arr.reduce(function(m,r){ return Math.max(m,r.p_ac||0); },0); };
-  document.getElementById('kpi-today-mwh').textContent    = mwh(today).toFixed(0);
-  document.getElementById('kpi-tomorrow-mwh').textContent  = mwh(tmrw).toFixed(0);
-  document.getElementById('kpi-peak').textContent          = pk(today).toFixed(1);
-  if (aiolosData.length > 0) {
-    var aToday = aiolosData.filter(function(r){ return r.dt.toDateString()===todayStr; });
-    var aTmrw  = aiolosData.filter(function(r){ return r.dt.toDateString()===tmrwStr;  });
-    document.getElementById('kpi-today-aiolos').textContent    = aToday.length ? mwh(aToday).toFixed(0) : '—';
-    document.getElementById('kpi-tomorrow-aiolos').textContent = aTmrw.length  ? mwh(aTmrw).toFixed(0)  : '—';
-  } else {
-    document.getElementById('kpi-today-aiolos').textContent    = '—';
-    document.getElementById('kpi-tomorrow-aiolos').textContent = '—';
+  return { today: budDayKey(now), tmrw: budDayKey(new Date(now.getTime() + 86400000)) };
+}
+// rows: [{dt, v}] -> {mwh, peak, n} for one Budapest day; null if no value that day
+function dayStats(rows, key) {
+  var mwh = 0, peak = 0, n = 0;
+  rows.forEach(function(r){
+    if (budDayKey(r.dt) !== key || r.v == null || !isFinite(r.v)) return;
+    mwh += r.v * 0.25; peak = Math.max(peak, r.v); n++;
+  });
+  return n ? { mwh: mwh, peak: peak, n: n } : null;
+}
+function setKpi(id, stat, field, dec) {
+  var el = document.getElementById(id);
+  if (el) el.textContent = stat ? stat[field].toFixed(dec) : '—';
+}
+function updateKPIs() {
+  var K = dayKeys();
+  // Mezobereny — power merged onto the live NWP rows
+  var ens = (modelData.ensemble || []).map(function(r){ return { dt: r.dt, v: r.p_ac }; });
+  setKpi('kpi-today-mwh',    dayStats(ens, K.today), 'mwh', 0);
+  setKpi('kpi-tomorrow-mwh', dayStats(ens, K.tmrw),  'mwh', 0);
+  setKpi('kpi-peak',         dayStats(ens, K.today), 'peak', 1);
+  var aio = aiolosData.map(function(r){ return { dt: r.dt, v: r.p_ac }; });
+  setKpi('kpi-today-aiolos',    dayStats(aio, K.today), 'mwh', 0);
+  setKpi('kpi-tomorrow-aiolos', dayStats(aio, K.tmrw),  'mwh', 0);
+  var dam = damData.map(function(r){ return { dt: r.dt, v: r.mw }; });
+  setKpi('kpi-today-dam',    dayStats(dam, K.today), 'mwh', 0);
+  setKpi('kpi-tomorrow-dam', dayStats(dam, K.tmrw),  'mwh', 0);
+  // Mezotur and Total — straight from forecast_data.js
+  [['mt', 'kpi-mt'], ['tot', 'kpi-tot']].forEach(function(x){
+    var R = fcRows(x[0]);
+    var rows = R ? R.rows.map(function(r){ return { dt: r.dt, v: r.ens }; }) : [];
+    setKpi(x[1] + '-today', dayStats(rows, K.today), 'mwh', 0);
+    setKpi(x[1] + '-tmrw',  dayStats(rows, K.tmrw),  'mwh', 0);
+    setKpi(x[1] + '-peak',  dayStats(rows, K.today), 'peak', 1);
+  });
+}
+
+// ── Feed coverage ────────────────────────────────────────────────────
+// forecast_data.js is a SNAPSHOT. When it stops being regenerated the page
+// keeps working and quietly shows the wrong window: Mezobereny's axis follows
+// the live weather (today + tomorrow) so tomorrow comes up empty, while
+// Mezotur and Total follow the file and show yesterday + today. Both look
+// like plausible charts. This banner is what makes the failure visible.
+function checkFeedCoverage() {
+  var el = document.getElementById('feed-banner');
+  if (!el) return;
+  var d = fcData();
+  var show = function(cls, msg){ el.className = 'feed-banner ' + cls; el.innerHTML = msg; el.style.display = 'block'; };
+  if (!d || !d.sites || !d.sites.length) {
+    show('bad', '⚠ forecast_data.js is not loaded — no production forecast on this page. Run run_dashboard_feed.bat.');
+    return;
   }
-  if (damData.length > 0) {
-    var sumMwh  = function(arr){ return arr.reduce(function(s,r){ return s + r.mw * 0.25; }, 0); };
-    var dToday  = damData.filter(function(r){ return r.dt.toDateString()===todayStr; });
-    var dTmrw   = damData.filter(function(r){ return r.dt.toDateString()===tmrwStr;  });
-    document.getElementById('kpi-today-dam').textContent    = dToday.length ? sumMwh(dToday).toFixed(0) : '—';
-    document.getElementById('kpi-tomorrow-dam').textContent = dTmrw.length  ? sumMwh(dTmrw).toFixed(0)  : '—';
+  var last = 0;
+  d.sites.forEach(function(s){ if (s.slots.length) last = Math.max(last, Date.parse(s.slots[s.slots.length - 1].t)); });
+  var K = dayKeys(), lastKey = budDayKey(new Date(last));
+  var gen = Date.parse(d.generated_utc), ageH = (Date.now() - gen) / 3600000;
+  var genTxt = new Date(gen).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  var endTxt = new Date(last).toLocaleDateString('en-GB', { timeZone: 'Europe/Budapest', day: '2-digit', month: 'short' });
+  if (lastKey < K.tmrw) {
+    show('bad', '⚠ The forecast feed was generated ' + genTxt + ' (' + ageH.toFixed(0) + ' h ago) and ends ' + endTxt +
+         '. Tomorrow has NO production forecast, and the Mezotur and Total panels are showing past days. ' +
+         'Regenerate with run_dashboard_feed.bat, or check the PVPP-DashboardFeed scheduled task.');
+  } else if (ageH > 3) {
+    show('warn', 'Forecast feed is ' + ageH.toFixed(1) + ' h old (generated ' + genTxt +
+         '). It should refresh every hour — check the PVPP-DashboardFeed scheduled task.');
   } else {
-    document.getElementById('kpi-today-dam').textContent    = '—';
-    document.getElementById('kpi-tomorrow-dam').textContent = '—';
+    el.style.display = 'none';
   }
 }
 
 // ── Redraw all (no API call) ──────────────────────────────────────────
 function redrawAll() {
-  drawPowerChart(); drawGHI(); drawMeteo(); drawGHIMT(); drawMeteoMT(); fillTable(); updateKPIs();
+  drawPowerChart(); drawGHI(); drawMeteo(); drawGHIMT(); drawMeteoMT(); fillTable(); updateKPIs(); checkFeedCoverage();
 }
 
 // ── NWP refresh (every 60 min) ────────────────────────────────────────
@@ -2015,7 +2067,8 @@ async function exportExcel() {
       var damMap = new Map(damData.map(function(r){ return [r.dt.getTime(), r]; }));
       var val = function(k, i, f) {
         var row = modelData[k] && modelData[k][i];
-        if (!row || !isFinite(row[f])) return null;
+        // isFinite(null) is TRUE in JS, so test for null explicitly
+        if (!row || row[f] == null || !isFinite(row[f])) return null;
         // ALADIN can return GHI=0 beyond its horizon -> treat as missing
         if (k === 'aladin' && row.ghi === 0 && ens[i].ghi > 5) return null;
         return +row[f].toFixed(f === 'ghi' ? 0 : 3);
