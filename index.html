@@ -72,6 +72,11 @@
   .feed-banner { padding: 8px 20px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border); }
   .feed-banner.bad  { background: #3d1418; color: #ff8a80; }
   .feed-banner.warn { background: #3a3010; color: #fdd835; }
+  .fog-pill { background: var(--surface); padding: 2px 14px 4px; font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fog-pill b { font-weight: 700; }
+  .fog-lv-low  { color: #3fb950; }
+  .fog-lv-elev { color: #fdd835; }
+  .fog-lv-high { color: #ff8a80; }
   .kpi { background: var(--surface); padding: 11px 14px; display: flex; flex-direction: column; gap: 3px; }
   .kpi-label { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--sub); }
   .kpi-value { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -362,6 +367,7 @@
   </div>
   <div class="kpi-group">
     <div class="kpi-group-title">Mezobereny</div>
+    <div class="fog-pill" id="fog-mb">Fog / low-cloud risk: —</div>
     <div class="kpi-grid c4">
       <div class="kpi"><span class="kpi-label">Today (Ensemble)</span><span class="kpi-value" id="kpi-today-mwh">—</span><span class="kpi-unit">MWh</span></div>
       <div class="kpi"><span class="kpi-label">Today (Aiolos)</span><span class="kpi-value" id="kpi-today-aiolos" style="color:var(--aiolos)">—</span><span class="kpi-unit">MWh</span></div>
@@ -375,6 +381,7 @@
   </div>
   <div class="kpi-group">
     <div class="kpi-group-title">Mezotur</div>
+    <div class="fog-pill" id="fog-mt">Fog / low-cloud risk: —</div>
     <div class="kpi-grid c3">
       <div class="kpi"><span class="kpi-label">Today (Ensemble)</span><span class="kpi-value" id="kpi-mt-today">—</span><span class="kpi-unit">MWh</span></div>
       <div class="kpi"><span class="kpi-label">Tomorrow (Ensemble)</span><span class="kpi-value" id="kpi-mt-tmrw">—</span><span class="kpi-unit">MWh</span></div>
@@ -383,6 +390,7 @@
   </div>
 </div>
 <div id="feed-banner" class="feed-banner" style="display:none"></div>
+<div id="fog-banner" class="feed-banner" style="display:none"></div>
 
 <!-- ═══ MAIN ══════════════════════════════════════════════════════════════ -->
 
@@ -1599,6 +1607,7 @@ async function refreshWeatherMT() {
     badge.style.color = miss.length ? '#fdd835' : '';
   }
   try { drawGHIMT(); drawMeteoMT(); } catch (e) { console.error('[NWP Mezotur] draw:', e); }
+  try { updateFogRisk(); } catch (e) { console.error('[fog risk]', e); }
 }
 
 // ── 6. 15-min tables: Mezobereny / Mezotur / Total ───────────────────
@@ -1838,10 +1847,10 @@ function checkFeedCoverage() {
   if (lastKey < K.tmrw) {
     show('bad', '⚠ The forecast feed was generated ' + genTxt + ' (' + ageH.toFixed(0) + ' h ago) and ends ' + endTxt +
          '. Tomorrow has NO production forecast, and the Mezotur and Total panels are showing past days. ' +
-         'Regenerate with run_dashboard_feed.bat, or check the PVPP-DashboardFeed scheduled task.');
+         'Check the "Dashboard forecast feed" workflow in the private pvpp-forecast-engine repo (Actions tab); run_dashboard_feed.bat on the PC is the backup.');
   } else if (ageH > 3) {
     show('warn', 'Forecast feed is ' + ageH.toFixed(1) + ' h old (generated ' + genTxt +
-         '). The page re-reads the feed every 15 min, so this means no newer file has been published — check the PVPP-DashboardFeed scheduled task (logs\\dashboard_feed.txt).');
+         '). The page re-reads the feed every 15 min, so this means no newer file has been published — check the "Dashboard forecast feed" workflow (pvpp-forecast-engine → Actions); PC backup log: logs\\dashboard_feed.txt.');
   } else {
     el.style.display = 'none';
   }
@@ -1936,12 +1945,104 @@ async function refreshModelRuns() {
   }).join('');
   var f = fcData(), fe = document.getElementById('runs-feed');
   if (fe) fe.textContent = f && f.generated_utc
-    ? 'Power feed generated ' + _budTime(Date.parse(f.generated_utc) / 1000, false) : '';
+    ? 'Power feed generated ' + _budTime(Date.parse(f.generated_utc) / 1000, false)
+      + (f.generated_by ? ' (' + (f.generated_by === 'cloud' ? 'cloud' : 'PC ' + f.generated_by) + ')' : '') : '';
+}
+
+// ── Fog / low-cloud risk ────────────────────────────────────────────
+// WHY: from 29 Nov to 6 Dec 2026 all four NWP models forecast clear sky for
+// both plants while they sat under fog / low stratus. Actual output was
+// 13-68 % of the forecast, day after day. No level correction can fix that;
+// the desk needs to SEE the risk.
+//
+// RULE (measured, not guessed): ensemble mean of the models' DAYTIME
+// (09:00-15:59 local) maximum temperature, and mean 10 m wind over the same
+// hours, from the archived day-ahead forecasts, 15 Oct - 6 Dec 2026, both
+// plants (68 site-days with measurements, 14 of them fog days, i.e. actual
+// below 60 % of forecast):
+//   Tmax <= 3 degC and wind <= 3 m/s   flagged 15, caught 13 of 14 fog days,
+//                                      2 false alarms (both still came in at
+//                                      0.7 of forecast). Actual/forecast on
+//                                      flagged days 0.40, on the rest 0.99.
+//   Tmax <= 2 degC and wind <= 2.5 m/s flagged 11, caught 10, 1 false alarm.
+// Only one cold spell has been observed so far: treat the thresholds as a
+// first calibration and re-check them as the winter goes on. Clear, cold,
+// windless days (no fog) will also be flagged — the rule cannot tell them
+// apart from the forecast alone.
+var FOG_RULE = { highT: 2.0, highW: 2.5, elevT: 3.0, elevW: 3.0 };
+
+function fogStats(md) {
+  // md: { ecmwf: [rows], icon: [...], ... } -> { dayKey: {tmax, wind, n} }
+  var perDay = {};
+  ['ecmwf', 'icon', 'arpege', 'aladin'].forEach(function(k){
+    var rows = md && md[k];
+    if (!rows || !rows.length) return;
+    var acc = {};
+    rows.forEach(function(r){
+      if (!r || r.t_amb == null || r.wind == null || !isFinite(r.t_amb) || !isFinite(r.wind)) return;
+      var p = budParts(r.dt);
+      if (p.hour < 9 || p.hour > 15) return;
+      var key = p.year * 10000 + p.month * 100 + p.day;
+      var a = acc[key] || (acc[key] = { tmax: -99, ws: 0, n: 0 });
+      a.tmax = Math.max(a.tmax, r.t_amb); a.ws += r.wind; a.n++;
+    });
+    Object.keys(acc).forEach(function(key){
+      var a = acc[key]; if (a.n < 12) return;      // need most of the window
+      var d = perDay[key] || (perDay[key] = { tmax: 0, wind: 0, n: 0 });
+      d.tmax += a.tmax; d.wind += a.ws / a.n; d.n++;
+    });
+  });
+  Object.keys(perDay).forEach(function(key){
+    var d = perDay[key]; d.tmax /= d.n; d.wind /= d.n;
+  });
+  return perDay;
+}
+
+function fogLevel(d) {
+  if (!d) return null;
+  if (d.tmax <= FOG_RULE.highT && d.wind <= FOG_RULE.highW) return 'HIGH';
+  if (d.tmax <= FOG_RULE.elevT && d.wind <= FOG_RULE.elevW) return 'ELEVATED';
+  return 'LOW';
+}
+
+function updateFogRisk() {
+  var K = dayKeys(), alerts = [];
+  [['fog-mb', 'Mezobereny', modelData], ['fog-mt', 'Mezotur', modelDataMT]].forEach(function(x){
+    var el = document.getElementById(x[0]);
+    if (!el) return;
+    var st = fogStats(x[2]);
+    var part = function(lbl, key){
+      var d = st[key], lv = fogLevel(d);
+      if (!lv) return lbl + ': <b>—</b>';
+      var cls = lv === 'HIGH' ? 'fog-lv-high' : lv === 'ELEVATED' ? 'fog-lv-elev' : 'fog-lv-low';
+      if (lv !== 'LOW') alerts.push({ site: x[1], day: lbl.toLowerCase(), lv: lv, d: d });
+      return lbl + ': <b class="' + cls + '">' + lv + '</b>';
+    };
+    el.innerHTML = 'Fog / low-cloud risk — ' + part('Today', K.today) + ' · ' + part('Tomorrow', K.tmrw);
+    var tip = function(lbl, key){ var d = st[key];
+      return d ? lbl + ': day max ' + d.tmax.toFixed(1) + ' °C, wind ' + d.wind.toFixed(1) + ' m/s (' + d.n + ' models)' : lbl + ': no data'; };
+    el.title = tip('Today', K.today) + '\n' + tip('Tomorrow', K.tmrw) +
+      '\nHIGH: day max ≤ ' + FOG_RULE.highT + ' °C and wind ≤ ' + FOG_RULE.highW + ' m/s; ' +
+      'ELEVATED: ≤ ' + FOG_RULE.elevT + ' °C and ≤ ' + FOG_RULE.elevW + ' m/s (09:00–15:59, model mean).';
+  });
+  var b = document.getElementById('fog-banner');
+  if (!b) return;
+  if (!alerts.length) { b.style.display = 'none'; return; }
+  var high = alerts.some(function(a){ return a.lv === 'HIGH'; });
+  b.className = 'feed-banner ' + (high ? 'bad' : 'warn');
+  b.innerHTML = '🌫 Fog / low-cloud risk ' + alerts.map(function(a){
+      return '<b>' + a.lv + '</b> for ' + a.site + ' ' + a.day +
+             ' (day max ' + a.d.tmax.toFixed(1) + ' °C, wind ' + a.d.wind.toFixed(1) + ' m/s)';
+    }).join('; ') +
+    '. On cold, calm days like this the models have repeatedly forecast sun while the plants sat under fog or low cloud. ' +
+    'On the 15 flagged site-days of Nov–Dec 2026, actual output was about 40 % of the forecast. ' +
+    'The forecast numbers on this page are NOT reduced for this.';
+  b.style.display = 'block';
 }
 
 // ── Redraw all (no API call) ──────────────────────────────────────────
 function redrawAll() {
-  drawPowerChart(); drawGHI(); drawMeteo(); drawGHIMT(); drawMeteoMT(); fillTable(); updateKPIs(); checkFeedCoverage();
+  drawPowerChart(); drawGHI(); drawMeteo(); drawGHIMT(); drawMeteoMT(); fillTable(); updateKPIs(); checkFeedCoverage(); updateFogRisk();
 }
 
 // ── NWP refresh (every 60 min) ────────────────────────────────────────
@@ -2021,7 +2122,7 @@ async function refreshNWP() {
       }).join(', ') + (ok.length < Object.keys(MODELS).length
         ? '  (' + (Object.keys(MODELS).length - ok.length) + ' model(s) failed)' : '');
     setDot('nwp','ok');
-    redrawAll();         // NWP ile hemen çiz
+    redrawAll();         // draw immediately with the NWP data
   } catch(err) {
     setDot('nwp','error');
     document.getElementById('nwp-last').textContent = 'Error';
