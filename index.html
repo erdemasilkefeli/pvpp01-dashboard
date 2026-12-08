@@ -2124,11 +2124,47 @@ async function refreshNWP() {
     setDot('nwp','ok');
     redrawAll();         // draw immediately with the NWP data
   } catch(err) {
+    console.error(err);
+    // The Mezobereny power panel used to depend on THIS browser's live
+    // Open-Meteo fetch for its time axis and weather fields, so a failed or
+    // rate-limited fetch left it empty although forecast_data.js held all
+    // the power (seen 2026-12-08). Fall back to the feed: same numbers the
+    // desk trades on, only the per-model GHI lines are missing.
+    if (useFeedForMezobereny(err.message)) return;
     setDot('nwp','error');
     document.getElementById('nwp-last').textContent = 'Error';
     document.getElementById('loading-power').innerHTML = '<div class="error-msg">NWP fetch failed: '+err.message+'</div>';
-    console.error(err);
   }
+}
+
+// Build Mezobereny's rows from forecast_data.js alone. Returns true if done.
+function useFeedForMezobereny(reason) {
+  var site = fcSite('Mezobereny');
+  if (!site || !site.slots || !site.slots.length) return false;
+  var mk = function(i, s, p) {
+    return { dt: new Date(s.t), ghi: s.ghi, dhi: s.dhi != null ? s.dhi : null,
+             dni: s.dni != null ? s.dni : null, t_amb: s.t_amb, wind: s.wind,
+             cloudcover: s.cloudcover != null ? s.cloudcover : null,
+             poa: s.poa, p_raw: p, p_ac: p };
+  };
+  ENSEMBLE_MEMBERS.forEach(function(k){
+    var arr = site.models && site.models[k];
+    modelData[k] = arr ? site.slots.map(function(s, i){
+      var r = mk(i, s, arr[i]); r.ghi = null; return r;      // member GHI unknown here
+    }) : null;
+  });
+  modelData.ensemble = site.slots.map(function(s, i){
+    var r = mk(i, s, s.p);
+    r.p_raw = (s.p_raw == null) ? s.p : s.p_raw; r.p10 = s.p10; r.p90 = s.p90;
+    return r;
+  });
+  FC_NO_POWER = false;
+  setDot('nwp', 'error');
+  document.getElementById('nwp-last').textContent = 'live fetch failed';
+  document.getElementById('status-bar').textContent =
+    'Live NWP fetch failed (' + reason + ') — Mezobereny power shown from the forecast feed; per-model GHI lines unavailable until the next refresh.';
+  try { redrawAll(); } catch (e) { console.error('[fallback draw]', e); }
+  return true;
 }
 
 // ── Dot helper ────────────────────────────────────────────────────────
