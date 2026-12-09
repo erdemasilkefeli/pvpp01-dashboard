@@ -368,6 +368,7 @@
   <div class="kpi-group">
     <div class="kpi-group-title">Mezobereny</div>
     <div class="fog-pill" id="fog-mb">Fog / low-cloud risk: —</div>
+    <div class="fog-pill" id="frost-mb">Module frost: —</div>
     <div class="kpi-grid c4">
       <div class="kpi"><span class="kpi-label">Today (Ensemble)</span><span class="kpi-value" id="kpi-today-mwh">—</span><span class="kpi-unit">MWh</span></div>
       <div class="kpi"><span class="kpi-label">Today (Aiolos)</span><span class="kpi-value" id="kpi-today-aiolos" style="color:var(--aiolos)">—</span><span class="kpi-unit">MWh</span></div>
@@ -382,6 +383,7 @@
   <div class="kpi-group">
     <div class="kpi-group-title">Mezotur</div>
     <div class="fog-pill" id="fog-mt">Fog / low-cloud risk: —</div>
+    <div class="fog-pill" id="frost-mt">Module frost: —</div>
     <div class="kpi-grid c3">
       <div class="kpi"><span class="kpi-label">Today (Ensemble)</span><span class="kpi-value" id="kpi-mt-today">—</span><span class="kpi-unit">MWh</span></div>
       <div class="kpi"><span class="kpi-label">Tomorrow (Ensemble)</span><span class="kpi-value" id="kpi-mt-tmrw">—</span><span class="kpi-unit">MWh</span></div>
@@ -391,6 +393,7 @@
 </div>
 <div id="feed-banner" class="feed-banner" style="display:none"></div>
 <div id="fog-banner" class="feed-banner" style="display:none"></div>
+<div id="frost-banner" class="feed-banner" style="display:none"></div>
 
 <!-- ═══ MAIN ══════════════════════════════════════════════════════════════ -->
 
@@ -621,7 +624,8 @@ const ENSEMBLE_MEMBERS = Object.keys(ENSEMBLE_WEIGHTS);
 const OPEN_METEO = "https://api.open-meteo.com/v1/forecast";
 const VARS = [
   "shortwave_radiation","diffuse_radiation","direct_normal_irradiance",
-  "global_tilted_irradiance","temperature_2m","windspeed_10m","cloudcover"
+  "global_tilted_irradiance","temperature_2m","windspeed_10m","cloudcover",
+  "relative_humidity_2m"        // module-frost risk only
 ].join(",");
 
 // Refresh intervals
@@ -733,7 +737,11 @@ async function fetchNWP(modelKey, site) {
 //   SONRA sabah        0.996 | ogleden sonra        0.995 | RMSE  56.9 W/m2
 // Asimetri +0.43 → -0.001. Teorik gereken kayma L+22.5 dk, olculen L+20..25.
 
-function interpAt(times, values, offsetMin) {
+// clipZero: true for irradiance (never negative). It used to clip EVERYTHING,
+// so a -5 degC forecast reached the temperature chart, the fog rule and the
+// frost rule as 0 degC. Found 2026-12-09.
+function interpAt(times, values, offsetMin, clipZero) {
+  if (clipZero === undefined) clipZero = true;
   const n = times.length;
   const tms = new Array(n), vls = new Array(n);
   for (let i = 0; i < n; i++) {
@@ -758,7 +766,8 @@ function interpAt(times, values, offsetMin) {
       const f    = span > 0 ? (sample - tms[k]) / span : 0;
       const fc   = Math.max(0, Math.min(1, f));
       tOut.push(new Date(label));
-      vOut.push(Math.max(vls[k] + (vls[k+1] - vls[k]) * fc, 0));
+      const v = vls[k] + (vls[k+1] - vls[k]) * fc;
+      vOut.push(clipZero ? Math.max(v, 0) : v);
     }
   }
   tOut.push(new Date(tms[n-1]));
@@ -781,9 +790,10 @@ function processModel(raw) {
   const dni = interpAt(h.time, h.direct_normal_irradiance,  OFFSET_IRRAD);
   const gti = interpAt(h.time, h.global_tilted_irradiance,  OFFSET_IRRAD);
   // Sicaklik/ruzgar/bulut: anlik degerler → yalniz slot ortasi
-  const tmp = interpAt(h.time, h.temperature_2m,            OFFSET_INST);
+  const tmp = interpAt(h.time, h.temperature_2m,            OFFSET_INST, false);
   const wnd = interpAt(h.time, h.windspeed_10m,             OFFSET_INST);
   const cc  = interpAt(h.time, h.cloudcover,                OFFSET_INST);
+  const rh  = h.relative_humidity_2m ? interpAt(h.time, h.relative_humidity_2m, OFFSET_INST) : null;
   // WEATHER ONLY. This page no longer computes PV power.
   // It used to run a full second copy of the physics in JavaScript — Perez
   // transposition, Faiman cell temperature, IAM, a fog term and a 23x25
@@ -801,6 +811,7 @@ function processModel(raw) {
     dt,
     ghi: ghi.values[i], dhi: dhi.values[i], dni: dni.values[i],
     t_amb: tmp.values[i], wind: wnd.values[i], cloudcover: cc.values[i],
+    rh: rh ? rh.values[i] : null,
     poa:   null,       // filled from forecast_data.js
     p_raw: null,       // filled from forecast_data.js
     p_ac:  null,       // filled from forecast_data.js
@@ -1608,6 +1619,7 @@ async function refreshWeatherMT() {
   }
   try { drawGHIMT(); drawMeteoMT(); } catch (e) { console.error('[NWP Mezotur] draw:', e); }
   try { updateFogRisk(); } catch (e) { console.error('[fog risk]', e); }
+  try { updateFrostRisk(); } catch (e) { console.error('[frost risk]', e); }
 }
 
 // ── 6. 15-min tables: Mezobereny / Mezotur / Total ───────────────────
@@ -2005,6 +2017,96 @@ function fogLevel(d) {
   return 'LOW';
 }
 
+// ── Module frost (hoar frost / rime on the panels) ───────────────────
+// SEEN ONCE, 9 Dec 2026 at Mezobereny: all inverters up, setpoint 100 %,
+// SMP10 pyranometers clean, but output ~30 % of the model all morning, the
+// Si reference cells (flat glass in the module plane) reading 20-40 % low
+// and the ground white (albedo 0.29 vs ~0.10). Overnight: air -5 degC,
+// RH 95 %, light wind, module temperature below the dew point.
+// CALIBRATED ON THE DAY-AHEAD FORECASTS, NOT ON THE SITE SENSORS. The models
+// run warm under a winter inversion (9 Dec: measured night -5 degC, model
+// mean -3.2 day-ahead), so thresholds set from site measurements would miss.
+// Archived lead-1 model means, 15 Oct - 9 Dec 2026, Mezobereny: the rule
+// below flags 9 mornings (30 Nov, 1-3, 5-9 Dec). Module frost loss confirmed
+// on 1 (9 Dec), absent on 7 with data (30 Nov, 1-3, 5-7 Dec), 8 Dec no data.
+// No threshold on these variables separates 9 Dec from 1-7 Dec: 9 Dec was,
+// if anything, windier (3.2 m/s) and milder. So this is a "cold, humid
+// spell" flag that says POSSIBLE, never HIGH: a prompt to watch the morning
+// output, not a forecast correction. Re-fit as more cold mornings are logged.
+//   night = 00:00-08:59 local of that day; day = 09:00-15:59; model means
+//   POSSIBLE  night min T <= -2 degC, night mean RH >= 88 %,
+//             night mean wind <= 3.5 m/s and day max T <= 3 degC (no thaw)
+var FROST_RULE = { tminN: -2.0, rhN: 88, windN: 3.5, tmaxD: 3.0 };
+
+function frostStats(md) {
+  var perDay = {};
+  ['ecmwf', 'icon', 'arpege', 'aladin'].forEach(function(k){
+    var rows = md && md[k];
+    if (!rows || !rows.length) return;
+    var acc = {};
+    rows.forEach(function(r){
+      if (!r || r.t_amb == null || !isFinite(r.t_amb)) return;
+      var p = budParts(r.dt), key = p.year * 10000 + p.month * 100 + p.day;
+      var a = acc[key] || (acc[key] = { tmin: 99, tmax: -99, rh: 0, nrh: 0, w: 0, nw: 0, nN: 0, nD: 0 });
+      if (p.hour < 9) {
+        a.tmin = Math.min(a.tmin, r.t_amb); a.nN++;
+        if (r.rh != null && isFinite(r.rh)) { a.rh += r.rh; a.nrh++; }
+        if (r.wind != null && isFinite(r.wind)) { a.w += r.wind; a.nw++; }
+      } else if (p.hour <= 15) { a.tmax = Math.max(a.tmax, r.t_amb); a.nD++; }
+    });
+    Object.keys(acc).forEach(function(key){
+      var a = acc[key];
+      if (a.nN < 12 || a.nD < 12 || !a.nrh || !a.nw) return;
+      var d = perDay[key] || (perDay[key] = { tmin: 0, tmax: 0, rh: 0, wind: 0, n: 0 });
+      d.tmin += a.tmin; d.tmax += a.tmax; d.rh += a.rh / a.nrh; d.wind += a.w / a.nw; d.n++;
+    });
+  });
+  Object.keys(perDay).forEach(function(key){
+    var d = perDay[key]; d.tmin /= d.n; d.tmax /= d.n; d.rh /= d.n; d.wind /= d.n;
+  });
+  return perDay;
+}
+
+function frostLevel(d) {
+  if (!d) return null;
+  return (d.tmin <= FROST_RULE.tminN && d.rh >= FROST_RULE.rhN &&
+          d.wind <= FROST_RULE.windN && d.tmax <= FROST_RULE.tmaxD) ? 'POSSIBLE' : 'LOW';
+}
+
+function updateFrostRisk() {
+  var K = dayKeys(), alerts = [];
+  [['frost-mb', 'Mezobereny', modelData], ['frost-mt', 'Mezotur', modelDataMT]].forEach(function(x){
+    var el = document.getElementById(x[0]);
+    if (!el) return;
+    var st = frostStats(x[2]);
+    var part = function(lbl, key){
+      var d = st[key], lv = frostLevel(d);
+      if (!lv) return lbl + ': <b>—</b>';
+      if (lv !== 'LOW') alerts.push({ site: x[1], day: lbl.toLowerCase(), d: d });
+      return lbl + ': <b class="' + (lv === 'LOW' ? 'fog-lv-low' : 'fog-lv-elev') + '">' + lv + '</b>';
+    };
+    el.innerHTML = 'Module frost — ' + part('Today', K.today) + ' · ' + part('Tomorrow', K.tmrw);
+    var tip = function(lbl, key){ var d = st[key];
+      return d ? lbl + ': night min ' + d.tmin.toFixed(1) + ' °C, night RH ' + d.rh.toFixed(0) + ' %, night wind ' +
+                 d.wind.toFixed(1) + ' m/s, day max ' + d.tmax.toFixed(1) + ' °C (' + d.n + ' models)' : lbl + ': no data'; };
+    el.title = tip('Today', K.today) + '\n' + tip('Tomorrow', K.tmrw) +
+      '\nPOSSIBLE: night (00–09) min ≤ ' + FROST_RULE.tminN + ' °C, RH ≥ ' + FROST_RULE.rhN + ' %, wind ≤ ' +
+      FROST_RULE.windN + ' m/s and day (09–16) max ≤ ' + FROST_RULE.tmaxD + ' °C.';
+  });
+  var b = document.getElementById('frost-banner');
+  if (!b) return;
+  if (!alerts.length) { b.style.display = 'none'; return; }
+  b.className = 'feed-banner warn';
+  b.innerHTML = '❄ Module frost POSSIBLE for ' + alerts.map(function(a){
+      return a.site + ' ' + a.day + ' (night min ' + a.d.tmin.toFixed(1) + ' °C, RH ' + a.d.rh.toFixed(0) + ' %)';
+    }).join('; ') +
+    '. Hoar frost on the panels cut Mezobereny to ~30 % of the model on the morning of 9 Dec, with all inverters running. ' +
+    'Since mid-October the models gave these conditions on 9 mornings; frost loss confirmed on 1, absent on 7 (1 without data). ' +
+    'Watch the actual output in the morning; ' +
+    'the forecast numbers on this page are NOT reduced for this.';
+  b.style.display = 'block';
+}
+
 function updateFogRisk() {
   var K = dayKeys(), alerts = [];
   [['fog-mb', 'Mezobereny', modelData], ['fog-mt', 'Mezotur', modelDataMT]].forEach(function(x){
@@ -2042,7 +2144,7 @@ function updateFogRisk() {
 
 // ── Redraw all (no API call) ──────────────────────────────────────────
 function redrawAll() {
-  drawPowerChart(); drawGHI(); drawMeteo(); drawGHIMT(); drawMeteoMT(); fillTable(); updateKPIs(); checkFeedCoverage(); updateFogRisk();
+  drawPowerChart(); drawGHI(); drawMeteo(); drawGHIMT(); drawMeteoMT(); fillTable(); updateKPIs(); checkFeedCoverage(); updateFogRisk(); updateFrostRisk();
 }
 
 // ── NWP refresh (every 60 min) ────────────────────────────────────────
