@@ -1398,7 +1398,7 @@ function fcAgeBadge() {
   var ageH = (Date.now() - Date.parse(d.generated_utc)) / 3600000;
   b.textContent = 'forecast: ' + (ageH < 1
     ? Math.round(ageH * 60) + ' min ago'
-    : ageH.toFixed(1) + ' h ago');
+    : ageH.toFixed(1) + ' h ago') + (d.generated_by === 'browser' ? ' (browser)' : '');
   b.style.color = ageH > 12 ? '#ff5252' : (ageH > 6 ? '#fdd835' : '');
   b.title = 'make_forecast_json.py: ' + d.generated_utc;
 }
@@ -1850,8 +1850,22 @@ function checkFeedCoverage() {
     show('bad', '⚠ forecast_data.js is not loaded — no production forecast on this page. Run run_dashboard_feed.bat.');
     return;
   }
-  var last = 0;
-  d.sites.forEach(function(s){ if (s.slots.length) last = Math.max(last, Date.parse(s.slots[s.slots.length - 1].t)); });
+  var fmtBud = function(ms){ return new Date(ms).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+  var pub = FEED_PUB, pubTxt = (pub && pub.generated_utc)
+    ? fmtBud(Date.parse(pub.generated_utc)) + ' (' + ((Date.now() - Date.parse(pub.generated_utc)) / 3600000).toFixed(0) + ' h ago)' : 'missing';
+  var FIX = 'Fix: "Dashboard forecast feed" workflow / cron-job.org trigger (pvpp-forecast-engine); run_dashboard_feed.bat on the PC is the backup.';
+  if (BROWSER_FC.running) {
+    show('warn', '⟳ Published forecast feed is stale (last: ' + pubTxt + '). Computing the forecast in this browser — '
+         + (BROWSER_FC.stage || 'starting') + '… (same pvpp code, live Open-Meteo; first run takes ~10–20 s)');
+    return;
+  }
+  if (d.generated_by === 'browser') {
+    show('warn', 'ⓘ Forecast computed IN THIS BROWSER at ' + fmtBud(Date.parse(d.generated_utc))
+         + ' from live Open-Meteo with the same pvpp code, because the published feed is stale (last: ' + pubTxt
+         + '). It is not stored anywhere and is not the run in the database. ' + FIX);
+    return;
+  }
+  var last = feedLastSlotMs(d);
   var K = dayKeys(), lastKey = budDayKey(new Date(last));
   var gen = Date.parse(d.generated_utc), ageH = (Date.now() - gen) / 3600000;
   var genTxt = new Date(gen).toLocaleString('en-GB', { timeZone: 'Europe/Budapest', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -1859,7 +1873,8 @@ function checkFeedCoverage() {
   if (lastKey < K.tmrw) {
     show('bad', '⚠ The forecast feed was generated ' + genTxt + ' (' + ageH.toFixed(0) + ' h ago) and ends ' + endTxt +
          '. Tomorrow has NO production forecast, and the Mezotur and Total panels are showing past days. ' +
-         'Check the "Dashboard forecast feed" workflow in the private pvpp-forecast-engine repo (Actions tab); run_dashboard_feed.bat on the PC is the backup.');
+         'Check the "Dashboard forecast feed" workflow in the private pvpp-forecast-engine repo (Actions tab); run_dashboard_feed.bat on the PC is the backup.'
+         + (BROWSER_FC.error ? ' In-browser fallback FAILED: ' + BROWSER_FC.error : ''));
   } else if (ageH > 3) {
     show('warn', 'Forecast feed is ' + ageH.toFixed(1) + ' h old (generated ' + genTxt +
          '). The page re-reads the feed every 15 min, so this means no newer file has been published — check the "Dashboard forecast feed" workflow (pvpp-forecast-engine → Actions); PC backup log: logs\\dashboard_feed.txt.');
@@ -1885,8 +1900,17 @@ async function reloadForecastFeed() {
     if (i < 0 || j <= i) return false;
     var fd = JSON.parse(txt.slice(i, j + 1));
     if (!fd || !fd.sites || !fd.generated_utc) return false;
-    var cur = fcData();
+    // Compare with the last PUBLISHED feed, not with what is on screen: a
+    // forecast computed in this browser (generated_by "browser") is always
+    // newer than the file and would otherwise block every published update.
+    var cur = FEED_PUB || ((fcData() && fcData().generated_by !== 'browser') ? fcData() : null);
     if (cur && Date.parse(cur.generated_utc) >= Date.parse(fd.generated_utc)) return false;
+    FEED_PUB = fd;
+    var now = fcData();
+    if (now && now.generated_by === 'browser' && !feedIsFresh(fd)) {
+      console.info('[forecast] published feed ' + fd.generated_utc + ' is still stale; keeping the in-browser forecast');
+      return false;
+    }
     window.FORECAST_DATA = fd;
     console.info('[forecast] newer feed loaded: ' + fd.generated_utc);
     return true;
@@ -1902,7 +1926,145 @@ async function reloadForecastFeed() {
 // tables, KPIs and banner are rebuilt from it together.
 async function pollForecastFeed() {
   if (await reloadForecastFeed()) refreshNWP();
-  else { checkFeedCoverage(); refreshModelRuns(); }
+  else { checkFeedCoverage(); refreshModelRuns(); ensureForecast(); }
+}
+
+// ═══ IN-BROWSER FALLBACK FORECAST ═══════════════════════════════════════
+// When the published feed stops (cloud workflow not triggered, office PC
+// off — 14-15 Dec 2026: 14 h without a run and no forecast for tomorrow),
+// the page computes the forecast itself.
+//
+// NOT A SECOND COPY OF THE PHYSICS. pvpp_bundle.js carries the Python
+// sources (pvpp/ + make_forecast_json.py + browser_feed.py) verbatim and
+// they run here under Pyodide (CPython compiled to WebAssembly). The only
+// difference from the published feed is who fetched Open-Meteo and when.
+// Parity checked 2026-12-15: identical inputs give a max difference of 0.
+//
+// Triggered when the shown feed does not cover tomorrow or is > 2 h old
+// (a browser-computed one is redone after 1 h). Nothing is published or
+// stored: it lives in this tab only, and a fresh published feed replaces it.
+var PYODIDE_VER = '0.26.4';
+var FEED_PUB = null;            // last PUBLISHED feed seen (script tag or reload)
+var BROWSER_FC = { running: false, lastTry: 0, error: null, py: null, stage: '' };
+
+function feedLastSlotMs(d) {
+  var last = 0;
+  (d && d.sites || []).forEach(function(s){ if (s.slots && s.slots.length) last = Math.max(last, Date.parse(s.slots[s.slots.length - 1].t)); });
+  return last;
+}
+function feedCoversTomorrow(d) {
+  var last = feedLastSlotMs(d);
+  return !!last && budDayKey(new Date(last)) >= dayKeys().tmrw;
+}
+function feedIsFresh(d) {
+  if (!d || !d.generated_utc) return false;
+  return feedCoversTomorrow(d) && (Date.now() - Date.parse(d.generated_utc)) / 3600000 <= 2;
+}
+function needBrowserForecast() {
+  if (BROWSER_FC.running || Date.now() - BROWSER_FC.lastTry < 50 * 60000) return false;
+  var d = fcData();
+  if (!d || !d.sites || !d.sites.length || !d.generated_utc) return true;
+  if (d.generated_by === 'browser') return (Date.now() - Date.parse(d.generated_utc)) > 60 * 60000;
+  return !feedIsFresh(d);
+}
+function loadScript(src) {
+  return new Promise(function(res, rej){
+    var s = document.createElement('script');
+    s.src = src; s.onload = res;
+    s.onerror = function(){ rej(new Error('could not load ' + src.split('?')[0])); };
+    document.head.appendChild(s);
+  });
+}
+async function bundleHashOk(B) {
+  if (!(window.crypto && crypto.subtle && window.TextEncoder)) return true;   // cannot check here
+  var enc = new TextEncoder(), parts = [];
+  Object.keys(B.files).forEach(function(f){
+    parts.push(enc.encode(f), new Uint8Array([0]), enc.encode(B.files[f]), new Uint8Array([0]));
+  });
+  var n = parts.reduce(function(a, p){ return a + p.length; }, 0), buf = new Uint8Array(n), o = 0;
+  parts.forEach(function(p){ buf.set(p, o); o += p.length; });
+  var h = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+  return Array.prototype.map.call(h, function(x){ return ('0' + x.toString(16)).slice(-2); }).join('') === B.sha256;
+}
+async function getPyodide() {
+  if (BROWSER_FC.py) return BROWSER_FC.py;
+  BROWSER_FC.stage = 'loading model code';
+  if (!window.PVPP_BUNDLE) await loadScript('pvpp_bundle.js?t=' + Date.now());
+  var B = window.PVPP_BUNDLE;
+  if (!B || !B.files) throw new Error('pvpp_bundle.js missing — run upload_to_github.py --all');
+  if (!(await bundleHashOk(B))) throw new Error('pvpp_bundle.js failed its integrity check');
+  BROWSER_FC.stage = 'loading Python runtime';
+  var base = 'https://cdn.jsdelivr.net/pyodide/v' + PYODIDE_VER + '/full/';
+  if (!window.loadPyodide) await loadScript(base + 'pyodide.js');
+  var py = await loadPyodide({ indexURL: base });
+  var FS = py.FS, root = '/pvpp_app';
+  Object.keys(B.files).forEach(function(f){
+    var p = root + '/' + f, dir = p.slice(0, p.lastIndexOf('/'));
+    FS.mkdirTree(dir); FS.writeFile(p, B.files[f]);
+  });
+  Object.keys(B.tz || {}).forEach(function(name){
+    var p = root + '/zoneinfo/' + name, bin = atob(B.tz[name]), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    FS.mkdirTree(p.slice(0, p.lastIndexOf('/'))); FS.writeFile(p, u);
+  });
+  // Pyodide has no tz database of its own: point zoneinfo at the bundled one.
+  py.runPython("import sys, os, zoneinfo\nsys.path.insert(0, '/pvpp_app')\n"
+             + "zoneinfo.reset_tzpath(['/pvpp_app/zoneinfo'])\nos.environ['FEED_SOURCE'] = 'browser'\n"
+             + "import browser_feed");
+  BROWSER_FC.py = py;
+  return py;
+}
+async function fetchJsonRetry(url, tries) {
+  var last;
+  for (var i = 0; i < tries; i++) {
+    var ctrl = new AbortController(), tid = setTimeout(function(){ ctrl.abort(); }, 30000);
+    try {
+      var r = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(tid);
+      if (r.ok) return await r.json();
+      last = new Error('HTTP ' + r.status);
+      if (r.status < 500 && r.status !== 429) throw last;
+    } catch (e) { clearTimeout(tid); last = e; if (/HTTP 4\d\d/.test(e.message) && !/429/.test(e.message)) throw e; }
+    await new Promise(function(res){ setTimeout(res, 4000 * (i + 1)); });
+  }
+  throw last;
+}
+async function runBrowserForecast() {
+  if (BROWSER_FC.running) return false;
+  BROWSER_FC.running = true; BROWSER_FC.lastTry = Date.now(); BROWSER_FC.error = null;
+  checkFeedCoverage();
+  try {
+    var py = await getPyodide();
+    BROWSER_FC.stage = 'fetching NWP'; checkFeedCoverage();
+    var reqs = JSON.parse(py.runPython('browser_feed.requests()'));
+    var got = await Promise.allSettled(reqs.map(function(r){ return fetchJsonRetry(r.url, 3); }));
+    var raw = {}, nOk = 0;
+    got.forEach(function(x, i){
+      var q = reqs[i];
+      if (x.status === 'fulfilled') { (raw[q.plant] = raw[q.plant] || {})[q.alias] = x.value; nOk++; }
+      else console.warn('[browser forecast] ' + q.plant + ' ' + q.alias + ': ' + x.reason);
+    });
+    if (!nOk) throw new Error('Open-Meteo could not be reached');
+    BROWSER_FC.stage = 'computing'; checkFeedCoverage();
+    py.globals.set('RAW_JSON', JSON.stringify(raw));
+    var fd = JSON.parse(py.runPython('browser_feed.run(RAW_JSON)'));
+    var pub = FEED_PUB || fcData();
+    if (pub && pub.generated_by !== 'browser' && feedIsFresh(pub)) return false;   // a fresh feed arrived meanwhile
+    window.FORECAST_DATA = fd;
+    console.info('[browser forecast] computed ' + fd.generated_utc + ' from ' + nOk + '/' + reqs.length + ' members');
+    return true;
+  } catch (e) {
+    BROWSER_FC.error = (e && e.message) ? e.message.split('\n').slice(-2).join(' ') : String(e);
+    console.error('[browser forecast]', e);
+    return false;
+  } finally {
+    BROWSER_FC.running = false; BROWSER_FC.stage = '';
+    checkFeedCoverage();
+  }
+}
+async function ensureForecast() {
+  if (!needBrowserForecast()) return;
+  if (await runBrowserForecast()) { drawForecastPanels(); refreshNWP(); }
 }
 
 // ── NWP model runs ───────────────────────────────────────────────────
@@ -1958,7 +2120,7 @@ async function refreshModelRuns() {
   var f = fcData(), fe = document.getElementById('runs-feed');
   if (fe) fe.textContent = f && f.generated_utc
     ? 'Power feed generated ' + _budTime(Date.parse(f.generated_utc) / 1000, false)
-      + (f.generated_by ? ' (' + (f.generated_by === 'cloud' ? 'cloud' : 'PC ' + f.generated_by) + ')' : '') : '';
+      + (f.generated_by ? ' (' + (f.generated_by === 'cloud' ? 'cloud' : f.generated_by === 'browser' ? 'computed in this browser' : 'PC ' + f.generated_by) + ')' : '') : '';
 }
 
 // ── Fog / low-cloud risk ────────────────────────────────────────────
@@ -2225,6 +2387,7 @@ async function refreshNWP() {
         ? '  (' + (Object.keys(MODELS).length - ok.length) + ' model(s) failed)' : '');
     setDot('nwp','ok');
     redrawAll();         // draw immediately with the NWP data
+    ensureForecast();    // published feed stale? compute it here (async)
   } catch(err) {
     console.error(err);
     // The Mezobereny power panel used to depend on THIS browser's live
@@ -2232,6 +2395,7 @@ async function refreshNWP() {
     // rate-limited fetch left it empty although forecast_data.js held all
     // the power (seen 2026-12-08). Fall back to the feed: same numbers the
     // desk trades on, only the per-model GHI lines are missing.
+    ensureForecast();
     if (useFeedForMezobereny(err.message)) return;
     setDot('nwp','error');
     document.getElementById('nwp-last').textContent = 'Error';
@@ -2551,6 +2715,9 @@ REDRAW.tot   = drawTotal;
   nwpTimerId = setInterval(refreshNWP, NWP_INTERVAL_MS);
   // Re-read forecast_data.js every 15 min (it is republished hourly)
   setInterval(pollForecastFeed, 15 * 60 * 1000);
+
+  // The feed loaded by the <script> tag is the first PUBLISHED feed.
+  FEED_PUB = fcData();
 
   // Initial load
   setTableTab('mb');
