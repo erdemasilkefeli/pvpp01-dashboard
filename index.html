@@ -2403,6 +2403,7 @@ async function refreshNWP() {
   }
 }
 
+var NWP_RETRY_PENDING = false;
 // Build Mezobereny's rows from forecast_data.js alone. Returns true if done.
 function useFeedForMezobereny(reason) {
   var site = fcSite('Mezobereny');
@@ -2413,10 +2414,14 @@ function useFeedForMezobereny(reason) {
              cloudcover: s.cloudcover != null ? s.cloudcover : null,
              poa: s.poa, p_raw: p, p_ac: p };
   };
+  var gh = site.models_ghi || {};
   ENSEMBLE_MEMBERS.forEach(function(k){
     var arr = site.models && site.models[k];
     modelData[k] = arr ? site.slots.map(function(s, i){
-      var r = mk(i, s, arr[i]); r.ghi = null; return r;      // member GHI unknown here
+      // Member GHI from the feed (models_ghi, since 2026-12-24); older feeds
+      // do not carry it and the GHI panel then stays empty until the next
+      // successful live fetch.
+      var r = mk(i, s, arr[i]); r.ghi = gh[k] ? gh[k][i] : null; return r;
     }) : null;
   });
   modelData.ensemble = site.slots.map(function(s, i){
@@ -2428,7 +2433,14 @@ function useFeedForMezobereny(reason) {
   setDot('nwp', 'error');
   document.getElementById('nwp-last').textContent = 'live fetch failed';
   document.getElementById('status-bar').textContent =
-    'Live NWP fetch failed (' + reason + ') — Mezobereny power shown from the forecast feed; per-model GHI lines unavailable until the next refresh.';
+    'Live NWP fetch failed (' + reason + ') — Mezobereny power and GHI shown from the forecast feed'
+    + (site.models_ghi ? '' : ' (this feed has no per-model GHI)') + '; retrying the live fetch in 3 min.';
+  // Retry soon rather than waiting for the hourly refresh: a failed fetch is
+  // usually a transient timeout or rate limit.
+  if (!NWP_RETRY_PENDING) {
+    NWP_RETRY_PENDING = true;
+    setTimeout(function(){ NWP_RETRY_PENDING = false; refreshNWP(); }, 3 * 60000);
+  }
   try { redrawAll(); } catch (e) { console.error('[fallback draw]', e); }
   return true;
 }
